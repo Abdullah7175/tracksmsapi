@@ -1,0 +1,53 @@
+# Example nginx reverse proxy for tracksmsapi (Ubuntu).
+# Bind the Node app to 127.0.0.1:4050 only.
+# Prefer office LAN access; optionally restrict by IP allowlist.
+
+# sudo ln -s /path/to/this/file /etc/nginx/sites-available/tracksmsapi
+# sudo ln -s /etc/nginx/sites-available/tracksmsapi /etc/nginx/sites-enabled/
+# sudo certbot --nginx -d tracksms.office.local   # if you have a LAN DNS name
+# sudo nginx -t && sudo systemctl reload nginx
+
+limit_req_zone $binary_remote_addr zone=tracksms_limit:10m rate=30r/m;
+
+server {
+    listen 80;
+    server_name tracksms.office.local;
+
+    # Optional: only allow office LAN
+    # allow 192.168.0.0/16;
+    # allow 10.0.0.0/8;
+    # deny all;
+
+    # Redirect HTTP -> HTTPS when certs exist
+    # return 301 https://$host$request_uri;
+
+    location / {
+        limit_req zone=tracksms_limit burst=20 nodelay;
+
+        proxy_pass http://127.0.0.1:4050;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_read_timeout 120s;
+    }
+}
+
+# HTTPS example (after certbot):
+# server {
+#     listen 443 ssl http2;
+#     server_name tracksms.office.local;
+#     ssl_certificate     /etc/letsencrypt/live/tracksms.office.local/fullchain.pem;
+#     ssl_certificate_key /etc/letsencrypt/live/tracksms.office.local/privkey.pem;
+#     allow 192.168.0.0/16;
+#     deny all;
+#     location / {
+#         limit_req zone=tracksms_limit burst=20 nodelay;
+#         proxy_pass http://127.0.0.1:4050;
+#         proxy_set_header Host $host;
+#         proxy_set_header X-Real-IP $remote_addr;
+#         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+#         proxy_set_header X-Forwarded-Proto https;
+#     }
+# }
