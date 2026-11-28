@@ -3,167 +3,228 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>TrackSMS — Offline Alerts</title>
+  <title>TrackSMS</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/styles.css" />
+  <link href="https://fonts.googleapis.com/css2?family=Sora:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/styles.css?v=2" />
 </head>
 <body>
-  <div id="login-view" class="login-wrap">
-    <div class="login-card">
-      <p class="brand">TrackSMS</p>
-      <h1>Office portal</h1>
-      <p class="muted">Local network only — WhatsApp offline alerts</p>
-      <form id="login-form">
-        <label>Username<input id="username" autocomplete="username" required /></label>
-        <label>Password<input id="password" type="password" autocomplete="current-password" required /></label>
-        <button type="submit">Sign in</button>
-        <p id="login-error" class="error" hidden></p>
+  <!-- LOGIN (only view until authenticated) -->
+  <div id="login-view" class="login-screen">
+    <div class="login-bg" aria-hidden="true"></div>
+    <div class="login-panel">
+      <p class="logo">TrackSMS</p>
+      <h1>Sign in to continue</h1>
+      <p class="login-sub">Office LAN · fleet offline alerts</p>
+      <form id="login-form" class="login-form">
+        <label>
+          <span>Username</span>
+          <input id="username" name="username" autocomplete="username" required />
+        </label>
+        <label>
+          <span>Password</span>
+          <input id="password" name="password" type="password" autocomplete="current-password" required />
+        </label>
+        <button type="submit" class="btn btn-primary btn-block">Sign in</button>
+        <p id="login-error" class="form-error view-hidden"></p>
       </form>
     </div>
   </div>
 
-  <div id="app-view" class="app" hidden>
-    <header class="top">
-      <div>
-        <p class="brand">TrackSMS</p>
-        <p class="muted" id="header-meta">—</p>
+  <!-- APP SHELL -->
+  <div id="app-view" class="shell view-hidden">
+    <aside class="sidebar">
+      <div class="sidebar-brand">
+        <span class="logo">TrackSMS</span>
+        <span class="sidebar-tag">Office</span>
       </div>
-      <div class="top-actions">
-        <span id="app-db-badge" class="badge">App DB: —</span>
-        <span id="gps-db-badge" class="badge">GPS DB: —</span>
-        <span id="wa-badge" class="badge">WA: —</span>
-        <span id="dry-badge" class="badge">DRY</span>
-        <button type="button" id="btn-logout" class="ghost">Logout</button>
+      <nav id="nav-tabs" class="sidebar-nav">
+        <button type="button" class="nav-item active" data-page="dashboard">Dashboard</button>
+        <button type="button" class="nav-item" data-page="whatsapp">WhatsApp</button>
+        <button type="button" class="nav-item" data-page="campaign">Campaign</button>
+        <button type="button" class="nav-item" data-page="settings">Settings</button>
+      </nav>
+      <div class="sidebar-foot">
+        <div class="status-stack">
+          <div class="status-line"><i id="dot-app" class="dot"></i><span id="lbl-app">App DB</span></div>
+          <div class="status-line"><i id="dot-gps" class="dot"></i><span id="lbl-gps">GPS DB</span></div>
+          <div class="status-line"><i id="dot-wa" class="dot"></i><span id="lbl-wa">WhatsApp</span></div>
+        </div>
+        <button type="button" id="btn-logout" class="btn btn-ghost btn-block">Sign out</button>
       </div>
-    </header>
+    </aside>
 
-    <nav class="tabs" id="nav-tabs">
-      <button type="button" class="tab active" data-page="dashboard">Dashboard</button>
-      <button type="button" class="tab" data-page="whatsapp">WhatsApp</button>
-      <button type="button" class="tab" data-page="settings">Settings</button>
-    </nav>
-
-    <!-- DASHBOARD -->
-    <section id="page-dashboard" class="page">
-      <section class="grid stats">
-        <article><h3>Today sent</h3><p id="stat-sent">0</p><span id="stat-quota">of 0</span></article>
-        <article><h3>Queue pending</h3><p id="stat-pending">0</p></article>
-        <article><h3>Sheet open</h3><p id="stat-sheet">0</p></article>
-        <article><h3>Worker</h3><p id="stat-worker">—</p></article>
-      </section>
-
-      <section class="grid stats db-stats">
-        <article>
-          <h3>App database</h3>
-          <p id="stat-app-db">—</p>
-          <span id="stat-app-db-meta">logs / queue</span>
-        </article>
-        <article>
-          <h3>GPS live database</h3>
-          <p id="stat-gps-db">—</p>
-          <span id="stat-gps-db-meta">trackers</span>
-        </article>
-        <article>
-          <h3>GPS objects</h3>
-          <p id="stat-gps-objects">—</p>
-          <span>total in live DB</span>
-        </article>
-        <article>
-          <h3>Offline (≥ threshold)</h3>
-          <p id="stat-gps-offline">—</p>
-          <span id="stat-offline-hours">hours</span>
-        </article>
-      </section>
-
-      <section class="panel actions">
-        <button type="button" id="btn-refresh">Refresh status</button>
-        <button type="button" id="btn-sync">Sync offline sheet</button>
-        <button type="button" id="btn-queue">Queue eligible</button>
-        <button type="button" id="btn-pause" class="warn">Pause worker</button>
-        <button type="button" id="btn-resume">Resume worker</button>
-        <button type="button" id="btn-preview" class="ghost">Load GPS preview</button>
-      </section>
-
-      <section class="panel">
-        <h2>Offline preview</h2>
-        <pre id="preview-box" class="code">Click “Load GPS preview”…</pre>
-      </section>
-
-      <section class="panel">
-        <h2>Weekly sheet <span id="week-label" class="muted"></span></h2>
-        <div class="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th>Phone</th>
-                <th>Objects</th>
-                <th>Count</th>
-                <th>Status</th>
-                <th>Skip</th>
-                <th>Oldest offline</th>
-              </tr>
-            </thead>
-            <tbody id="sheet-body"></tbody>
-          </table>
+    <div class="main">
+      <header class="topbar">
+        <div>
+          <h2 id="page-title">Dashboard</h2>
+          <p id="header-meta" class="topbar-meta">—</p>
         </div>
-      </section>
-
-      <section class="panel">
-        <h2>Recent messages</h2>
-        <div class="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th>ID</th>
-                <th>Phone</th>
-                <th>Status</th>
-                <th>Objects</th>
-                <th>Error</th>
-                <th>Created</th>
-              </tr>
-            </thead>
-            <tbody id="msg-body"></tbody>
-          </table>
+        <div class="topbar-right">
+          <span id="dry-badge" class="chip">DRY RUN</span>
+          <button type="button" id="btn-refresh" class="btn btn-ghost">Refresh</button>
         </div>
-      </section>
-    </section>
+      </header>
 
-    <!-- WHATSAPP -->
-    <section id="page-whatsapp" class="page" hidden>
-      <section class="panel">
-        <div class="row-between">
-          <div>
-            <h2>WhatsApp connections</h2>
-            <p class="muted">Scan QR here — not in the terminal. Add multiple numbers if needed.</p>
+      <div class="content">
+        <!-- DASHBOARD -->
+        <section id="page-dashboard" class="page">
+          <div class="metric-row">
+            <div class="metric">
+              <span class="metric-label">Sent today</span>
+              <strong id="stat-sent">0</strong>
+              <span id="stat-quota" class="metric-sub">of 0</span>
+            </div>
+            <div class="metric">
+              <span class="metric-label">Queue</span>
+              <strong id="stat-pending">0</strong>
+              <span class="metric-sub">pending</span>
+            </div>
+            <div class="metric">
+              <span class="metric-label">Sheet open</span>
+              <strong id="stat-sheet">0</strong>
+              <span class="metric-sub">this week</span>
+            </div>
+            <div class="metric">
+              <span class="metric-label">Worker</span>
+              <strong id="stat-worker">—</strong>
+              <span class="metric-sub">send pipeline</span>
+            </div>
           </div>
-          <div class="row-actions">
-            <input id="wa-label" placeholder="Label e.g. Support SIM" />
-            <button type="button" id="btn-wa-add">Connect new</button>
-            <button type="button" id="btn-wa-refresh" class="ghost">Refresh</button>
-          </div>
-        </div>
-        <div id="wa-accounts" class="wa-grid"></div>
-      </section>
-    </section>
 
-    <!-- SETTINGS -->
-    <section id="page-settings" class="page" hidden>
-      <section class="panel">
-        <div class="row-between">
-          <div>
-            <h2>Messaging settings</h2>
-            <p class="muted">Defaults come from .env — changes here are saved in the app database and apply immediately.</p>
+          <div class="two-col">
+            <section class="block">
+              <header class="block-head">
+                <h3>System links</h3>
+              </header>
+              <ul class="link-list">
+                <li>
+                  <span>App database</span>
+                  <strong id="stat-app-db">—</strong>
+                  <em id="stat-app-db-meta"></em>
+                </li>
+                <li>
+                  <span>GPS live database</span>
+                  <strong id="stat-gps-db">—</strong>
+                  <em id="stat-gps-db-meta"></em>
+                </li>
+                <li>
+                  <span>GPS objects</span>
+                  <strong id="stat-gps-objects">—</strong>
+                  <em>total trackers</em>
+                </li>
+                <li>
+                  <span>Offline trackers</span>
+                  <strong id="stat-gps-offline">—</strong>
+                  <em id="stat-offline-hours">≥ 48h</em>
+                </li>
+              </ul>
+            </section>
+
+            <section class="block">
+              <header class="block-head">
+                <h3>Quick actions</h3>
+              </header>
+              <div class="action-stack">
+                <button type="button" id="btn-sync" class="btn btn-primary">Sync offline sheet</button>
+                <button type="button" id="btn-queue" class="btn btn-secondary">Queue eligible</button>
+                <div class="action-row">
+                  <button type="button" id="btn-pause" class="btn btn-warn">Pause</button>
+                  <button type="button" id="btn-resume" class="btn btn-secondary">Resume</button>
+                </div>
+                <p class="hint">Use Campaign for sheet details and GPS preview.</p>
+              </div>
+            </section>
           </div>
-          <button type="button" id="btn-settings-save">Save settings</button>
-        </div>
-        <p id="settings-msg" class="muted" hidden></p>
-        <div id="settings-form" class="settings-grid"></div>
-      </section>
-    </section>
+
+          <section class="block">
+            <header class="block-head">
+              <h3>Recent messages</h3>
+            </header>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>ID</th>
+                    <th>Phone</th>
+                    <th>Status</th>
+                    <th>Objects</th>
+                    <th>Note</th>
+                    <th>Created</th>
+                  </tr>
+                </thead>
+                <tbody id="msg-body"></tbody>
+              </table>
+            </div>
+          </section>
+        </section>
+
+        <!-- WHATSAPP -->
+        <section id="page-whatsapp" class="page view-hidden">
+          <section class="block">
+            <header class="block-head">
+              <div>
+                <h3>Connected numbers</h3>
+                <p class="hint">Scan QR on this page. Terminal QR is disabled.</p>
+              </div>
+              <div class="inline-form">
+                <input id="wa-label" placeholder="Label e.g. Support SIM" />
+                <button type="button" id="btn-wa-add" class="btn btn-primary">Connect new</button>
+                <button type="button" id="btn-wa-refresh" class="btn btn-ghost">Refresh</button>
+              </div>
+            </header>
+            <div id="wa-accounts" class="wa-grid"></div>
+          </section>
+        </section>
+
+        <!-- CAMPAIGN -->
+        <section id="page-campaign" class="page view-hidden">
+          <section class="block">
+            <header class="block-head">
+              <div>
+                <h3>Weekly offline sheet <span id="week-label" class="soft"></span></h3>
+                <p class="hint">Customers with trackers offline longer than the threshold.</p>
+              </div>
+              <button type="button" id="btn-preview" class="btn btn-ghost">GPS preview</button>
+            </header>
+            <pre id="preview-box" class="code view-hidden"></pre>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Phone</th>
+                    <th>Objects</th>
+                    <th>Count</th>
+                    <th>Status</th>
+                    <th>Skip</th>
+                    <th>Oldest offline</th>
+                  </tr>
+                </thead>
+                <tbody id="sheet-body"></tbody>
+              </table>
+            </div>
+          </section>
+        </section>
+
+        <!-- SETTINGS -->
+        <section id="page-settings" class="page view-hidden">
+          <section class="block">
+            <header class="block-head">
+              <div>
+                <h3>Messaging rules</h3>
+                <p class="hint">Saved in app DB. .env values are defaults only.</p>
+              </div>
+              <button type="button" id="btn-settings-save" class="btn btn-primary">Save settings</button>
+            </header>
+            <p id="settings-msg" class="hint view-hidden"></p>
+            <div id="settings-form" class="settings-grid"></div>
+          </section>
+        </section>
+      </div>
+    </div>
   </div>
 
-  <script src="/app.js"></script>
+  <script src="/app.js?v=2"></script>
 </body>
 </html>

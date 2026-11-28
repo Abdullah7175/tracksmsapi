@@ -4,9 +4,24 @@
 
   const loginView = document.getElementById('login-view');
   const appView = document.getElementById('app-view');
+  const pageTitles = {
+    dashboard: 'Dashboard',
+    whatsapp: 'WhatsApp',
+    campaign: 'Campaign',
+    settings: 'Settings',
+  };
 
   function token() {
     return localStorage.getItem(TOKEN_KEY) || '';
+  }
+
+  function hide(el) {
+    el.classList.add('view-hidden');
+    el.hidden = true;
+  }
+  function show(el) {
+    el.classList.remove('view-hidden');
+    el.hidden = false;
   }
 
   async function api(path, options = {}) {
@@ -28,37 +43,44 @@
 
   function showLogin() {
     stopWaPoll();
-    loginView.hidden = false;
-    appView.hidden = true;
+    document.body.classList.remove('is-app');
+    show(loginView);
+    hide(appView);
   }
 
   function showApp() {
-    loginView.hidden = true;
-    appView.hidden = false;
+    document.body.classList.add('is-app');
+    hide(loginView);
+    show(appView);
     showPage('dashboard');
-    refreshDashboard();
   }
 
-  function setBadge(el, text, cls) {
-    el.textContent = text;
-    el.className = 'badge ' + (cls || '');
+  function setDot(id, state) {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.className = 'dot ' + (state || '');
   }
 
   function showPage(name) {
     document.querySelectorAll('.page').forEach((p) => {
-      p.hidden = p.id !== `page-${name}`;
+      if (p.id === `page-${name}`) show(p);
+      else hide(p);
     });
-    document.querySelectorAll('.tab').forEach((t) => {
+    document.querySelectorAll('.nav-item').forEach((t) => {
       t.classList.toggle('active', t.dataset.page === name);
     });
+    document.getElementById('page-title').textContent = pageTitles[name] || name;
+
     stopWaPoll();
     if (name === 'whatsapp') {
-      refreshWhatsApp();
-      waPollTimer = setInterval(refreshWhatsApp, 3000);
+      refreshWhatsApp().catch(alert);
+      waPollTimer = setInterval(() => refreshWhatsApp().catch(() => {}), 3000);
     } else if (name === 'settings') {
-      loadSettings();
+      loadSettings().catch(alert);
+    } else if (name === 'campaign') {
+      refreshSheet().catch(alert);
     } else {
-      refreshDashboard();
+      refreshDashboard().catch(alert);
     }
   }
 
@@ -70,7 +92,7 @@
   }
 
   document.getElementById('nav-tabs').addEventListener('click', (e) => {
-    const btn = e.target.closest('.tab');
+    const btn = e.target.closest('.nav-item');
     if (!btn) return;
     showPage(btn.dataset.page);
   });
@@ -78,7 +100,7 @@
   document.getElementById('login-form').addEventListener('submit', async (e) => {
     e.preventDefault();
     const err = document.getElementById('login-error');
-    err.hidden = true;
+    hide(err);
     try {
       const data = await fetch('/api/portal/login', {
         method: 'POST',
@@ -93,7 +115,7 @@
       showApp();
     } catch (ex) {
       err.textContent = ex.message || 'Login failed';
-      err.hidden = false;
+      show(err);
     }
   });
 
@@ -108,18 +130,19 @@
   async function refreshStatus() {
     const s = await api('/api/status');
     document.getElementById('header-meta').textContent =
-      `${s.dayKey} · ${s.timezone} · window ${s.sendingWindow.startHour}-${s.sendingWindow.endHour}` +
-      (s.sendingWindow.openNow ? ' (open)' : ' (closed)');
+      `${s.dayKey} · ${s.timezone} · send window ${s.sendingWindow.startHour}:00–${s.sendingWindow.endHour}:00` +
+      (s.sendingWindow.openNow ? ' · open' : ' · closed');
 
     document.getElementById('stat-sent').textContent = s.quota.sent;
-    document.getElementById('stat-quota').textContent = `of ${s.quota.limit} (warm day ${s.quota.warmupDay})`;
+    document.getElementById('stat-quota').textContent =
+      `of ${s.quota.limit} · warmup day ${s.quota.warmupDay}`;
     document.getElementById('stat-pending').textContent = s.queue.pending || 0;
     document.getElementById('stat-sheet').textContent = s.sheet.open || 0;
     document.getElementById('stat-worker').textContent = s.worker.paused
-      ? `PAUSED`
+      ? 'Paused'
       : s.worker.running
-        ? 'RUNNING'
-        : 'STOPPED';
+        ? 'Running'
+        : 'Stopped';
 
     const appDb = s.databases?.app || {};
     const gpsDb = s.databases?.gps || {};
@@ -127,8 +150,9 @@
     document.getElementById('stat-app-db-meta').textContent =
       `${appDb.name || ''} @ ${appDb.host || ''} · ${appDb.latencyMs ?? '—'}ms`;
     document.getElementById('stat-gps-db').textContent = gpsDb.ok ? 'Connected' : 'Down';
-    document.getElementById('stat-gps-db-meta').textContent =
-      `${gpsDb.name || ''} @ ${gpsDb.host || ''} · ${gpsDb.latencyMs ?? '—'}ms`;
+    document.getElementById('stat-gps-db-meta').textContent = gpsDb.ok
+      ? `${gpsDb.name || ''} @ ${gpsDb.host || ''} · ${gpsDb.latencyMs ?? '—'}ms`
+      : `${gpsDb.error || 'unreachable'} · ${gpsDb.name || ''} @ ${gpsDb.host || ''}`;
     document.getElementById('stat-gps-objects').textContent =
       gpsDb.objects != null ? gpsDb.objects : '—';
     document.getElementById('stat-gps-offline').textContent =
@@ -136,30 +160,23 @@
     document.getElementById('stat-offline-hours').textContent =
       `≥ ${gpsDb.offlineHours || s.offlineHours || 48}h silent`;
 
-    setBadge(
-      document.getElementById('app-db-badge'),
-      `App DB: ${appDb.ok ? 'OK' : 'DOWN'}`,
-      appDb.ok ? 'ok' : 'bad'
-    );
-    setBadge(
-      document.getElementById('gps-db-badge'),
-      `GPS DB: ${gpsDb.ok ? 'OK' : 'DOWN'}`,
-      gpsDb.ok ? 'ok' : 'bad'
-    );
+    setDot('dot-app', appDb.ok ? 'ok' : 'bad');
+    setDot('dot-gps', gpsDb.ok ? 'ok' : 'bad');
+    document.getElementById('lbl-app').textContent = appDb.ok ? 'App DB ok' : 'App DB down';
+    document.getElementById('lbl-gps').textContent = gpsDb.ok ? 'GPS DB ok' : 'GPS DB down';
 
-    const wa = s.whatsapp || {};
-    const readyCount = wa.readyCount || 0;
-    setBadge(
-      document.getElementById('wa-badge'),
-      `WA: ${readyCount} ready`,
-      readyCount ? 'ok' : wa.hasQr ? 'warn' : 'bad'
-    );
-    setBadge(
-      document.getElementById('dry-badge'),
-      s.dryRun ? 'DRY RUN' : 'LIVE',
-      s.dryRun ? 'warn' : 'ok'
-    );
-    document.getElementById('week-label').textContent = s.weekKey;
+    const readyCount = s.whatsapp?.readyCount || 0;
+    setDot('dot-wa', readyCount ? 'ok' : s.whatsapp?.hasQr ? 'warn' : 'bad');
+    document.getElementById('lbl-wa').textContent = readyCount
+      ? `${readyCount} WhatsApp ready`
+      : 'WhatsApp offline';
+
+    const dry = document.getElementById('dry-badge');
+    dry.textContent = s.dryRun ? 'DRY RUN' : 'LIVE';
+    dry.className = 'chip' + (s.dryRun ? '' : ' ok');
+
+    const week = document.getElementById('week-label');
+    if (week) week.textContent = s.weekKey || '';
     return s;
   }
 
@@ -167,6 +184,10 @@
     const data = await api('/api/campaign/sheet?limit=100');
     const body = document.getElementById('sheet-body');
     body.innerHTML = '';
+    if (!(data.rows || []).length) {
+      body.innerHTML = '<tr><td colspan="6" class="empty">No sheet rows yet. Sync from Dashboard.</td></tr>';
+      return;
+    }
     for (const r of data.rows || []) {
       const tr = document.createElement('tr');
       tr.innerHTML = `
@@ -181,9 +202,13 @@
   }
 
   async function refreshMessages() {
-    const data = await api('/api/messages?limit=50');
+    const data = await api('/api/messages?limit=40');
     const body = document.getElementById('msg-body');
     body.innerHTML = '';
+    if (!(data.rows || []).length) {
+      body.innerHTML = '<tr><td colspan="6" class="empty">No messages queued yet.</td></tr>';
+      return;
+    }
     for (const r of data.rows || []) {
       const tr = document.createElement('tr');
       tr.innerHTML = `
@@ -199,7 +224,7 @@
 
   async function refreshDashboard() {
     await refreshStatus();
-    await Promise.all([refreshSheet(), refreshMessages()]);
+    await refreshMessages();
   }
 
   async function refreshWhatsApp() {
@@ -208,36 +233,36 @@
     const accounts = data.accounts || [];
     if (!accounts.length) {
       box.innerHTML =
-        '<p class="muted">No WhatsApp linked yet. Enter a label and click <b>Connect new</b>, then scan the QR with your phone.</p>';
+        '<p class="empty">No WhatsApp linked yet. Enter a label and click Connect new, then scan the QR with your phone.</p>';
       return;
     }
 
     const cards = await Promise.all(
       accounts.map(async (a) => {
-        let qrHtml = `<div class="qr muted">State: ${a.state}${a.ready ? ' (connected)' : ''}</div>`;
+        let qrHtml = `<div class="qr">State: ${a.state}</div>`;
         if (!a.ready) {
           try {
             const q = await api(`/api/whatsapp/accounts/${a.id}/qr`);
             if (q.qr) qrHtml = `<div class="qr"><img alt="QR" src="${q.qr}" /></div>`;
           } catch (_) {
-            qrHtml = `<div class="qr muted">Waiting for QR… (${a.state})</div>`;
+            qrHtml = `<div class="qr">Waiting for QR…<br/>(${a.state})</div>`;
           }
         } else {
-          qrHtml = `<div class="qr muted">Connected<br/>${a.pushName || ''}<br/>${a.phoneMasked || a.phone || ''}</div>`;
+          qrHtml = `<div class="qr">Connected<br/><strong>${a.pushName || ''}</strong><br/>${a.phoneMasked || a.phone || ''}</div>`;
         }
         return `
           <article class="wa-card" data-id="${a.id}">
-            <h3>${a.label}${a.isDefault ? ' ★' : ''}</h3>
+            <h4>${a.label}${a.isDefault ? ' · default' : ''}</h4>
             <div class="meta">
-              state=${a.state} · ready=${a.ready ? 'yes' : 'no'}<br/>
-              ${a.phoneMasked || 'no number yet'}
+              ${a.state} · ${a.ready ? 'ready' : 'not ready'}<br/>
+              ${a.phoneMasked || 'number pending'}
             </div>
             ${qrHtml}
             <div class="btns">
-              ${a.ready ? '' : `<button type="button" data-act="reconnect" data-id="${a.id}">Reconnect / new QR</button>`}
-              ${a.isDefault ? '' : `<button type="button" class="ghost" data-act="default" data-id="${a.id}">Set default</button>`}
-              <button type="button" class="ghost" data-act="logout" data-id="${a.id}">Logout</button>
-              <button type="button" class="danger" data-act="delete" data-id="${a.id}">Remove</button>
+              ${a.ready ? '' : `<button type="button" class="btn btn-secondary" data-act="reconnect" data-id="${a.id}">New QR</button>`}
+              ${a.isDefault ? '' : `<button type="button" class="btn btn-ghost" data-act="default" data-id="${a.id}">Set default</button>`}
+              <button type="button" class="btn btn-ghost" data-act="logout" data-id="${a.id}">Logout</button>
+              <button type="button" class="btn btn-danger" data-act="delete" data-id="${a.id}">Remove</button>
             </div>
           </article>`;
       })
@@ -329,18 +354,21 @@
     const msg = document.getElementById('settings-msg');
     try {
       await api('/api/settings', { method: 'PUT', body: JSON.stringify(updates) });
-      msg.hidden = false;
       msg.textContent = 'Settings saved.';
-      msg.className = 'muted';
+      msg.className = 'hint';
+      show(msg);
       await refreshStatus();
     } catch (err) {
-      msg.hidden = false;
       msg.textContent = err.message;
-      msg.className = 'error';
+      msg.className = 'form-error';
+      show(msg);
     }
   };
 
-  document.getElementById('btn-refresh').onclick = () => refreshDashboard().catch(alert);
+  document.getElementById('btn-refresh').onclick = () => {
+    const active = document.querySelector('.nav-item.active')?.dataset.page || 'dashboard';
+    showPage(active);
+  };
   document.getElementById('btn-sync').onclick = async () => {
     try {
       const r = await api('/api/campaign/sync', { method: 'POST', body: '{}' });
@@ -371,6 +399,7 @@
   document.getElementById('btn-preview').onclick = async () => {
     const box = document.getElementById('preview-box');
     box.textContent = 'Loading…';
+    show(box);
     try {
       const data = await api('/api/campaign/preview');
       box.textContent = JSON.stringify(data, null, 2);
@@ -379,6 +408,8 @@
     }
   };
 
+  // Boot: never show both views
+  hide(appView);
   if (token()) {
     api('/api/portal/me').then(showApp).catch(showLogin);
   } else {
