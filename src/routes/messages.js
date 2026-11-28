@@ -67,7 +67,7 @@ async function enqueueOne(item) {
       item.object_imeis || null,
       item.object_names || null,
       item.force ? 1 : 0,
-      config.dryRun ? 1 : 0,
+      require('../settings').runtime().dryRun ? 1 : 0,
       `cust:${norm.phone}`,
     ]
   );

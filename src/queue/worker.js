@@ -1,6 +1,5 @@
 'use strict';
 
-const { config } = require('../config');
 const { queryApp, audit } = require('../db');
 const { reserveSendSlot, releaseSendSlot, getQuotaStatus } = require('./limits');
 const { isReady, getClient } = require('../whatsapp/client');
@@ -8,12 +7,14 @@ const { isWithinSendingWindow, randomInt, sleep } = require('../utils/time');
 const { toWhatsAppId } = require('../utils/phone');
 const { maskPhone } = require('../utils/mask');
 const { isOptedOut } = require('../campaign/offline-sheet');
+const settings = require('../settings');
 const logger = require('../utils/logger');
 
 let running = false;
 let stopping = false;
 let busy = false;
 let loopTimer = null;
+let lastWindowLogAt = 0;
 
 async function ensureWorkerRow() {
   await queryApp(
@@ -40,11 +41,12 @@ async function setPaused(paused, reason = null) {
 }
 
 async function bumpFailures() {
-  const [rows] = await queryApp(
+  await queryApp(
     `UPDATE worker_state SET consecutive_failures = consecutive_failures + 1 WHERE id = 1`
   );
   const st = await getWorkerState();
-  if (st.consecutive_failures >= config.circuitBreakerFailures) {
+  const maxFail = settings.runtime().circuitBreakerFailures;
+  if (st.consecutive_failures >= maxFail) {
     await setPaused(true, `circuit_breaker_${st.consecutive_failures}_failures`);
   }
   return st.consecutive_failures;
@@ -105,9 +107,11 @@ async function processOne(msg) {
     return;
   }
 
+  const rt = settings.runtime();
+
   // Dedup: recent send unless force
   if (!msg.force_send) {
-    const minDays = config.dedupDays;
+    const minDays = rt.dedupDays;
     const [recent] = await queryApp(
       `SELECT id FROM messages
        WHERE phone = ? AND status = 'sent' AND id <> ?
@@ -140,7 +144,7 @@ async function processOne(msg) {
   }
 
   try {
-    if (config.dryRun || msg.dry_run) {
+    if (rt.dryRun || msg.dry_run) {
       await sleep(randomInt(500, 1500));
       await queryApp(
         `UPDATE messages SET status = 'sent', sent_at = NOW(), error_reason = 'dry_run_simulated', dry_run = 1
@@ -166,6 +170,15 @@ async function processOne(msg) {
     }
 
     const wa = getClient();
+    if (!wa) {
+      await releaseSendSlot(quota.dayKey);
+      await queryApp(
+        `UPDATE messages SET status = 'pending', attempts = GREATEST(0, attempts - 1),
+           error_reason = 'wa_no_client' WHERE id = ?`,
+        [msg.id]
+      );
+      return;
+    }
     const jid = toWhatsAppId(msg.phone);
 
     let numberId = null;
@@ -186,7 +199,7 @@ async function processOne(msg) {
 
     const chatId = numberId._serialized || jid;
     const chat = await wa.getChatById(chatId);
-    const typingSec = randomInt(config.typingMinSec, config.typingMaxSec);
+    const typingSec = randomInt(rt.typingMinSec, rt.typingMaxSec);
     try {
       await chat.sendStateTyping();
     } catch (_) {
@@ -228,10 +241,11 @@ async function processOne(msg) {
 }
 
 async function maybeBatchPause() {
+  const rt = settings.runtime();
   const st = await getWorkerState();
   let every = st.next_batch_pause_at;
   if (!every) {
-    every = randomInt(config.batchPauseEveryMin, config.batchPauseEveryMax);
+    every = randomInt(rt.batchPauseEveryMin, rt.batchPauseEveryMax);
     await queryApp(
       'UPDATE worker_state SET next_batch_pause_at = ?, messages_since_batch_pause = 0 WHERE id = 1',
       [every]
@@ -239,13 +253,13 @@ async function maybeBatchPause() {
   }
   const count = (st.messages_since_batch_pause || 0) + 1;
   if (count >= every) {
-    const pauseSec = randomInt(config.batchPauseMinSec, config.batchPauseMaxSec);
+    const pauseSec = randomInt(rt.batchPauseMinSec, rt.batchPauseMaxSec);
     logger.info({ pauseSec, every }, 'batch pause');
     await audit('batch_pause', `Pausing ${pauseSec}s after ${every} messages`);
     await queryApp(
       `UPDATE worker_state SET messages_since_batch_pause = 0,
          next_batch_pause_at = ? WHERE id = 1`,
-      [randomInt(config.batchPauseEveryMin, config.batchPauseEveryMax)]
+      [randomInt(rt.batchPauseEveryMin, rt.batchPauseEveryMax)]
     );
     await sleep(pauseSec * 1000);
   } else {
@@ -260,13 +274,21 @@ async function tick() {
   if (busy || stopping) return;
   busy = true;
   try {
+    const rt = settings.runtime();
     const st = await getWorkerState();
     if (st.paused) return;
 
-    if (!config.dryRun && !isReady()) return;
+    if (!rt.dryRun && !isReady()) return;
 
     if (!isWithinSendingWindow()) {
-      logger.debug('outside sending window');
+      const now = Date.now();
+      if (now - lastWindowLogAt > 5 * 60 * 1000) {
+        lastWindowLogAt = now;
+        logger.info(
+          { window: `${rt.sendStartHour}-${rt.sendEndHour}` },
+          'outside sending window — waiting'
+        );
+      }
       return;
     }
 
@@ -279,7 +301,7 @@ async function tick() {
     await processOne(msg);
 
     // Inter-message delay
-    const delay = randomInt(config.minDelaySec, config.maxDelaySec);
+    const delay = randomInt(rt.minDelaySec, rt.maxDelaySec);
     await sleep(delay * 1000);
     await maybeBatchPause();
   } catch (err) {
@@ -293,7 +315,7 @@ function startWorker() {
   if (running) return;
   running = true;
   stopping = false;
-  logger.info({ dryRun: config.dryRun }, 'queue worker started');
+  logger.info({ dryRun: settings.runtime().dryRun }, 'queue worker started');
   loopTimer = setInterval(() => {
     tick().catch(() => {});
   }, 3000);

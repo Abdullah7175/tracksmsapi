@@ -39,7 +39,8 @@ function renderTemplate(body, vars = {}) {
 }
 
 function appendFooter(text) {
-  const footer = (config.optOutFooter || '').trim();
+  const settings = require('../settings');
+  const footer = String(settings.get('opt_out_footer') ?? config.optOutFooter ?? '').trim();
   if (!footer) return text;
   if (text.includes(footer)) return text;
   return `${text.trim()}\n\n${footer}`;

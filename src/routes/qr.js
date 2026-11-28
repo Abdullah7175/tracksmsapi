@@ -5,21 +5,20 @@ const { getQrDataUrl, getState } = require('../whatsapp/client');
 
 const router = express.Router();
 
+/** Legacy endpoint — prefer /api/whatsapp/accounts/:id/qr */
 router.get('/', (req, res) => {
-  const dataUrl = getQrDataUrl();
-  const state = getState();
+  const id = req.query.id;
+  const dataUrl = getQrDataUrl(id);
+  const state = getState(id);
   if (!dataUrl) {
     return res.status(404).json({
       error: 'no_qr',
-      state: state.state,
-      hint: state.ready
-        ? 'Already connected — QR not needed'
-        : 'QR not available yet; wait for qr event or check logs',
+      state,
+      hint: 'Open portal → WhatsApp to connect an account',
     });
   }
   res.json({
-    state: state.state,
-    generatedAt: state.lastQrAt,
+    state,
     qr: dataUrl,
   });
 });

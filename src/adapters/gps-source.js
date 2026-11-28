@@ -20,7 +20,8 @@ const logger = require('../utils/logger');
  * @returns {Promise<Array<{imei,name,plate,phoneRaw,phone,dtServer,offlineHours}>>}
  */
 async function getOfflineObjects(options = {}) {
-  const hours = options.hours ?? config.offlineHours;
+  const settings = require('../settings');
+  const hours = options.hours ?? settings.get('offline_hours') ?? config.offlineHours;
   const seconds = Math.max(1, Math.floor(hours * 3600));
 
   const [rows] = await queryGps(

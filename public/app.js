@@ -1,5 +1,6 @@
 (() => {
   const TOKEN_KEY = 'tracksms_portal_token';
+  let waPollTimer = null;
 
   const loginView = document.getElementById('login-view');
   const appView = document.getElementById('app-view');
@@ -21,11 +22,12 @@
       showLogin();
       throw new Error('unauthorized');
     }
-    if (!res.ok) throw new Error(data.error || 'request_failed');
+    if (!res.ok) throw new Error(data.error || data.hint || 'request_failed');
     return data;
   }
 
   function showLogin() {
+    stopWaPoll();
     loginView.hidden = false;
     appView.hidden = true;
   }
@@ -33,8 +35,45 @@
   function showApp() {
     loginView.hidden = true;
     appView.hidden = false;
-    refreshAll();
+    showPage('dashboard');
+    refreshDashboard();
   }
+
+  function setBadge(el, text, cls) {
+    el.textContent = text;
+    el.className = 'badge ' + (cls || '');
+  }
+
+  function showPage(name) {
+    document.querySelectorAll('.page').forEach((p) => {
+      p.hidden = p.id !== `page-${name}`;
+    });
+    document.querySelectorAll('.tab').forEach((t) => {
+      t.classList.toggle('active', t.dataset.page === name);
+    });
+    stopWaPoll();
+    if (name === 'whatsapp') {
+      refreshWhatsApp();
+      waPollTimer = setInterval(refreshWhatsApp, 3000);
+    } else if (name === 'settings') {
+      loadSettings();
+    } else {
+      refreshDashboard();
+    }
+  }
+
+  function stopWaPoll() {
+    if (waPollTimer) {
+      clearInterval(waPollTimer);
+      waPollTimer = null;
+    }
+  }
+
+  document.getElementById('nav-tabs').addEventListener('click', (e) => {
+    const btn = e.target.closest('.tab');
+    if (!btn) return;
+    showPage(btn.dataset.page);
+  });
 
   document.getElementById('login-form').addEventListener('submit', async (e) => {
     e.preventDefault();
@@ -66,11 +105,6 @@
     showLogin();
   });
 
-  function setBadge(el, text, cls) {
-    el.textContent = text;
-    el.className = 'badge ' + (cls || '');
-  }
-
   async function refreshStatus() {
     const s = await api('/api/status');
     document.getElementById('header-meta').textContent =
@@ -82,16 +116,43 @@
     document.getElementById('stat-pending').textContent = s.queue.pending || 0;
     document.getElementById('stat-sheet').textContent = s.sheet.open || 0;
     document.getElementById('stat-worker').textContent = s.worker.paused
-      ? `PAUSED (${s.worker.pause_reason || ''})`
+      ? `PAUSED`
       : s.worker.running
         ? 'RUNNING'
         : 'STOPPED';
 
+    const appDb = s.databases?.app || {};
+    const gpsDb = s.databases?.gps || {};
+    document.getElementById('stat-app-db').textContent = appDb.ok ? 'Connected' : 'Down';
+    document.getElementById('stat-app-db-meta').textContent =
+      `${appDb.name || ''} @ ${appDb.host || ''} · ${appDb.latencyMs ?? '—'}ms`;
+    document.getElementById('stat-gps-db').textContent = gpsDb.ok ? 'Connected' : 'Down';
+    document.getElementById('stat-gps-db-meta').textContent =
+      `${gpsDb.name || ''} @ ${gpsDb.host || ''} · ${gpsDb.latencyMs ?? '—'}ms`;
+    document.getElementById('stat-gps-objects').textContent =
+      gpsDb.objects != null ? gpsDb.objects : '—';
+    document.getElementById('stat-gps-offline').textContent =
+      gpsDb.offlineApprox != null ? gpsDb.offlineApprox : '—';
+    document.getElementById('stat-offline-hours').textContent =
+      `≥ ${gpsDb.offlineHours || s.offlineHours || 48}h silent`;
+
+    setBadge(
+      document.getElementById('app-db-badge'),
+      `App DB: ${appDb.ok ? 'OK' : 'DOWN'}`,
+      appDb.ok ? 'ok' : 'bad'
+    );
+    setBadge(
+      document.getElementById('gps-db-badge'),
+      `GPS DB: ${gpsDb.ok ? 'OK' : 'DOWN'}`,
+      gpsDb.ok ? 'ok' : 'bad'
+    );
+
     const wa = s.whatsapp || {};
+    const readyCount = wa.readyCount || 0;
     setBadge(
       document.getElementById('wa-badge'),
-      `WA: ${wa.state}`,
-      wa.ready ? 'ok' : wa.state === 'qr' ? 'warn' : 'bad'
+      `WA: ${readyCount} ready`,
+      readyCount ? 'ok' : wa.hasQr ? 'warn' : 'bad'
     );
     setBadge(
       document.getElementById('dry-badge'),
@@ -136,17 +197,155 @@
     }
   }
 
-  async function refreshAll() {
+  async function refreshDashboard() {
     await refreshStatus();
     await Promise.all([refreshSheet(), refreshMessages()]);
   }
 
-  document.getElementById('btn-refresh').onclick = () => refreshAll().catch(alert);
+  async function refreshWhatsApp() {
+    const data = await api('/api/whatsapp/accounts');
+    const box = document.getElementById('wa-accounts');
+    const accounts = data.accounts || [];
+    if (!accounts.length) {
+      box.innerHTML =
+        '<p class="muted">No WhatsApp linked yet. Enter a label and click <b>Connect new</b>, then scan the QR with your phone.</p>';
+      return;
+    }
+
+    const cards = await Promise.all(
+      accounts.map(async (a) => {
+        let qrHtml = `<div class="qr muted">State: ${a.state}${a.ready ? ' (connected)' : ''}</div>`;
+        if (!a.ready) {
+          try {
+            const q = await api(`/api/whatsapp/accounts/${a.id}/qr`);
+            if (q.qr) qrHtml = `<div class="qr"><img alt="QR" src="${q.qr}" /></div>`;
+          } catch (_) {
+            qrHtml = `<div class="qr muted">Waiting for QR… (${a.state})</div>`;
+          }
+        } else {
+          qrHtml = `<div class="qr muted">Connected<br/>${a.pushName || ''}<br/>${a.phoneMasked || a.phone || ''}</div>`;
+        }
+        return `
+          <article class="wa-card" data-id="${a.id}">
+            <h3>${a.label}${a.isDefault ? ' ★' : ''}</h3>
+            <div class="meta">
+              state=${a.state} · ready=${a.ready ? 'yes' : 'no'}<br/>
+              ${a.phoneMasked || 'no number yet'}
+            </div>
+            ${qrHtml}
+            <div class="btns">
+              ${a.ready ? '' : `<button type="button" data-act="reconnect" data-id="${a.id}">Reconnect / new QR</button>`}
+              ${a.isDefault ? '' : `<button type="button" class="ghost" data-act="default" data-id="${a.id}">Set default</button>`}
+              <button type="button" class="ghost" data-act="logout" data-id="${a.id}">Logout</button>
+              <button type="button" class="danger" data-act="delete" data-id="${a.id}">Remove</button>
+            </div>
+          </article>`;
+      })
+    );
+    box.innerHTML = cards.join('');
+  }
+
+  document.getElementById('wa-accounts').addEventListener('click', async (e) => {
+    const btn = e.target.closest('button[data-act]');
+    if (!btn) return;
+    const id = btn.dataset.id;
+    const act = btn.dataset.act;
+    try {
+      if (act === 'reconnect') {
+        await api(`/api/whatsapp/accounts/${id}/reconnect`, { method: 'POST', body: '{}' });
+      } else if (act === 'default') {
+        await api(`/api/whatsapp/accounts/${id}/default`, { method: 'POST', body: '{}' });
+      } else if (act === 'logout') {
+        if (!confirm('Logout this WhatsApp? You will need to scan QR again.')) return;
+        await api(`/api/whatsapp/accounts/${id}/logout`, { method: 'POST', body: '{}' });
+      } else if (act === 'delete') {
+        if (!confirm('Remove this WhatsApp account completely?')) return;
+        await api(`/api/whatsapp/accounts/${id}`, { method: 'DELETE' });
+      }
+      await refreshWhatsApp();
+      await refreshStatus();
+    } catch (err) {
+      alert(err.message);
+    }
+  });
+
+  document.getElementById('btn-wa-add').onclick = async () => {
+    const label = document.getElementById('wa-label').value.trim() || 'WhatsApp';
+    try {
+      await api('/api/whatsapp/accounts', {
+        method: 'POST',
+        body: JSON.stringify({ label, setDefault: true }),
+      });
+      document.getElementById('wa-label').value = '';
+      await refreshWhatsApp();
+    } catch (err) {
+      alert(err.message);
+    }
+  };
+  document.getElementById('btn-wa-refresh').onclick = () => refreshWhatsApp().catch(alert);
+
+  async function loadSettings() {
+    const data = await api('/api/settings');
+    const form = document.getElementById('settings-form');
+    form.innerHTML = '';
+    for (const s of data.settings || []) {
+      const label = document.createElement('label');
+      const title = document.createElement('strong');
+      title.textContent = s.label || s.key;
+      label.appendChild(title);
+      if (s.description) {
+        const d = document.createElement('span');
+        d.className = 'desc';
+        d.textContent = s.description;
+        label.appendChild(d);
+      }
+      if (s.type === 'boolean') {
+        const input = document.createElement('input');
+        input.type = 'checkbox';
+        input.checked = Boolean(s.value);
+        input.dataset.key = s.key;
+        input.dataset.type = 'boolean';
+        label.appendChild(input);
+      } else {
+        const input = document.createElement('input');
+        input.type = s.type === 'number' ? 'number' : 'text';
+        input.value = s.value ?? '';
+        input.dataset.key = s.key;
+        input.dataset.type = s.type;
+        label.appendChild(input);
+      }
+      form.appendChild(label);
+    }
+  }
+
+  document.getElementById('btn-settings-save').onclick = async () => {
+    const updates = {};
+    document.querySelectorAll('#settings-form [data-key]').forEach((el) => {
+      const key = el.dataset.key;
+      if (el.type === 'checkbox') updates[key] = el.checked;
+      else if (el.dataset.type === 'number') updates[key] = Number(el.value);
+      else updates[key] = el.value;
+    });
+    const msg = document.getElementById('settings-msg');
+    try {
+      await api('/api/settings', { method: 'PUT', body: JSON.stringify(updates) });
+      msg.hidden = false;
+      msg.textContent = 'Settings saved.';
+      msg.className = 'muted';
+      await refreshStatus();
+    } catch (err) {
+      msg.hidden = false;
+      msg.textContent = err.message;
+      msg.className = 'error';
+    }
+  };
+
+  document.getElementById('btn-refresh').onclick = () => refreshDashboard().catch(alert);
   document.getElementById('btn-sync').onclick = async () => {
     try {
       const r = await api('/api/campaign/sync', { method: 'POST', body: '{}' });
       alert(`Synced: ${r.customers} customers, +${r.inserted} new`);
-      await refreshAll();
+      await refreshDashboard();
     } catch (e) {
       alert(e.message);
     }
@@ -156,7 +355,7 @@
     try {
       const r = await api('/api/campaign/queue', { method: 'POST', body: '{}' });
       alert(`Queued ${r.queued}, skipped ${r.skipped}`);
-      await refreshAll();
+      await refreshDashboard();
     } catch (e) {
       alert(e.message);
     }
@@ -169,15 +368,6 @@
     await api('/api/queue/resume', { method: 'POST', body: '{}' });
     await refreshStatus();
   };
-  document.getElementById('btn-qr').onclick = async () => {
-    const box = document.getElementById('qr-box');
-    try {
-      const data = await api('/api/qr');
-      box.innerHTML = `<img alt="WhatsApp QR" src="${data.qr}" />`;
-    } catch (e) {
-      box.textContent = e.message || 'No QR available';
-    }
-  };
   document.getElementById('btn-preview').onclick = async () => {
     const box = document.getElementById('preview-box');
     box.textContent = 'Loading…';
@@ -189,11 +379,8 @@
     }
   };
 
-  // Boot
   if (token()) {
-    api('/api/portal/me')
-      .then(showApp)
-      .catch(showLogin);
+    api('/api/portal/me').then(showApp).catch(showLogin);
   } else {
     showLogin();
   }

@@ -7,7 +7,7 @@ const { config } = require('../config');
  * 03001234567 -> 923001234567
  * +92 300 1234567 -> 923001234567
  */
-function normalizePhone(raw, countryCode = config.defaultCountryCode) {
+function normalizePhone(raw, countryCode) {
   if (raw == null) {
     return { ok: false, error: 'empty', phone: null };
   }
@@ -24,7 +24,15 @@ function normalizePhone(raw, countryCode = config.defaultCountryCode) {
     return { ok: false, error: 'non_numeric', phone: null };
   }
 
-  const cc = String(countryCode || '92');
+  let cc = countryCode;
+  if (cc == null) {
+    try {
+      cc = require('../settings').get('default_country_code');
+    } catch (_) {
+      cc = config.defaultCountryCode;
+    }
+  }
+  cc = String(cc || config.defaultCountryCode || '92');
 
   // Local PK mobile: 03XXXXXXXXX (11 digits)
   if (s.length === 11 && s.startsWith('0')) {

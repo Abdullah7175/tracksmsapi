@@ -23,7 +23,9 @@ async function isOptedOut(phone) {
  * Returns { blocked, daysSince, lastSentAt }
  */
 async function customerCooldown(phone) {
-  const minDays = Math.min(config.dedupDays, Math.max(config.minResendDays, 1));
+  const settings = require('../settings');
+  const rt = settings.runtime();
+  const minDays = Math.min(rt.dedupDays, Math.max(rt.minResendDays, 1));
   const [rows] = await queryApp(
     'SELECT last_sent_at FROM customer_sends WHERE phone = ? LIMIT 1',
     [phone]
@@ -36,8 +38,8 @@ async function customerCooldown(phone) {
     return { blocked: true, daysSince, lastSentAt: last, minDays };
   }
   // Also honor full dedup window
-  if (daysSince < config.dedupDays) {
-    return { blocked: true, daysSince, lastSentAt: last, minDays: config.dedupDays };
+  if (daysSince < rt.dedupDays) {
+    return { blocked: true, daysSince, lastSentAt: last, minDays: rt.dedupDays };
   }
   return { blocked: false, daysSince, lastSentAt: last };
 }
@@ -238,7 +240,7 @@ async function queueEligibleFromSheet(options = {}) {
           row.object_imeis,
           row.object_names,
           force ? 1 : 0,
-          config.dryRun ? 1 : 0,
+          require('../settings').runtime().dryRun ? 1 : 0,
           tpl.id,
           wk,
           `cust:${row.phone}`,

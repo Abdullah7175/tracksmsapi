@@ -19,20 +19,24 @@ async function getWarmupDayNumber(today = dayKey()) {
 }
 
 function limitForWarmupDay(dayNum) {
-  if (!config.warmupEnabled) return config.dailyLimit;
-  if (dayNum <= 1) return config.warmup[1];
-  if (dayNum === 2) return config.warmup[2];
-  if (dayNum === 3) return config.warmup[3];
-  if (dayNum === 4) return config.warmup[4];
-  return config.dailyLimit;
+  const settings = require('../settings');
+  const rt = settings.runtime();
+  if (!rt.warmupEnabled) return rt.dailyLimit;
+  if (dayNum <= 1) return rt.warmup[1];
+  if (dayNum === 2) return rt.warmup[2];
+  if (dayNum === 3) return rt.warmup[3];
+  if (dayNum === 4) return rt.warmup[4];
+  return rt.dailyLimit;
 }
 
 async function getEffectiveDailyLimit(today = dayKey()) {
+  const settings = require('../settings');
   const dayNum = await getWarmupDayNumber(today);
+  const hard = settings.runtime().dailyLimit;
   return {
     dayKey: today,
     warmupDay: dayNum,
-    limit: Math.min(limitForWarmupDay(dayNum), config.dailyLimit),
+    limit: Math.min(limitForWarmupDay(dayNum), hard),
   };
 }
 
@@ -75,9 +79,10 @@ async function reserveSendSlot() {
       [limit, today]
     );
 
+    const settings = require('../settings');
     // Mark warmup first day on first successful reservation of a non-dry path
     const [w] = await conn.query('SELECT first_send_day FROM warmup_state WHERE id = 1 FOR UPDATE');
-    if (!w[0]?.first_send_day && !config.dryRun) {
+    if (!w[0]?.first_send_day && !settings.runtime().dryRun) {
       await conn.query('UPDATE warmup_state SET first_send_day = ? WHERE id = 1', [today]);
     }
 
@@ -103,6 +108,8 @@ async function releaseSendSlot(forDay = dayKey()) {
 }
 
 async function getQuotaStatus() {
+  const settings = require('../settings');
+  const rt = settings.runtime();
   const today = dayKey();
   const { limit, warmupDay } = await getEffectiveDailyLimit(today);
   const { sent } = await getTodayCount(today);
@@ -112,8 +119,8 @@ async function getQuotaStatus() {
     limit,
     remaining: Math.max(0, limit - sent),
     warmupDay,
-    warmupEnabled: config.warmupEnabled,
-    hardCap: config.dailyLimit,
+    warmupEnabled: rt.warmupEnabled,
+    hardCap: rt.dailyLimit,
   };
 }
 

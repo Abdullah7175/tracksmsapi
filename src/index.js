@@ -9,6 +9,7 @@ const rateLimit = require('express-rate-limit');
 const cron = require('node-cron');
 
 const { config } = require('./config');
+const settings = require('./settings');
 const logger = require('./utils/logger');
 const { closePools, audit } = require('./db');
 const { ensureDefaultTemplates } = require('./utils/templates');
@@ -37,7 +38,6 @@ app.use(
   })
 );
 
-// Local office only — allow LAN origins, never reflect arbitrary Origin
 app.use(
   cors({
     origin: (origin, cb) => {
@@ -63,14 +63,13 @@ app.use(express.json({ limit: '1mb' }));
 app.use(
   rateLimit({
     windowMs: 60 * 1000,
-    max: 60,
+    max: 120,
     standardHeaders: true,
     legacyHeaders: false,
     message: { error: 'rate_limited' },
   })
 );
 
-// Static portal (local UI)
 const publicDir = path.join(__dirname, '..', 'public');
 app.use(express.static(publicDir));
 
@@ -80,10 +79,11 @@ app.get('/api/health', (req, res) => {
 
 app.use('/api/portal', portalRouter);
 
-// Protected API — API key OR portal session
 app.use('/api', portalAuth);
 app.use('/api/status', require('./routes/status'));
 app.use('/api/qr', require('./routes/qr'));
+app.use('/api/whatsapp', require('./routes/whatsapp'));
+app.use('/api/settings', require('./routes/settings'));
 app.use('/api/messages', require('./routes/messages'));
 app.use('/api/queue', require('./routes/queue'));
 app.use('/api/optouts', require('./routes/optouts'));
@@ -94,37 +94,42 @@ app.use(errorHandler);
 
 let server = null;
 let shuttingDown = false;
+let sheetCronJob = null;
 
 async function bootstrap() {
-  // Ensure dirs
   fs.mkdirSync(path.resolve(config.waSessionPath), { recursive: true });
   fs.mkdirSync(path.join(__dirname, '..', 'logs'), { recursive: true });
   fs.mkdirSync(path.join(__dirname, '..', 'backups'), { recursive: true });
 
+  await settings.load();
   await ensureDefaultTemplates();
 
-  // WhatsApp
+  // Restore saved WhatsApp sessions (QR only in portal — not terminal)
   await initWhatsApp();
 
   onDisconnected(async (reason) => {
-    await setPaused(true, `disconnected:${reason}`);
+    const { listSessions } = require('./whatsapp/client');
+    if (!listSessions().some((s) => s.ready)) {
+      await setPaused(true, `disconnected:${reason}`);
+    }
   });
   onReady(() => {
-    logger.info('WA ready — worker may send when unpaused and in window');
+    logger.info('WA account ready — worker may send when unpaused and in window');
   });
 
   startWorker();
 
-  // Periodic offline sheet sync
-  if (cron.validate(config.sheetSyncCron)) {
-    cron.schedule(
-      config.sheetSyncCron,
+  const cronExpr = settings.runtime().sheetSyncCron;
+  if (cron.validate(cronExpr)) {
+    sheetCronJob = cron.schedule(
+      cronExpr,
       async () => {
         try {
+          const rt = settings.runtime();
           const sync = await syncOfflineSheet();
           logger.info(sync, 'scheduled sheet sync');
-          if (config.sheetAutoQueue) {
-            const q = await queueEligibleFromSheet({ limit: config.dailyLimit });
+          if (rt.sheetAutoQueue) {
+            const q = await queueEligibleFromSheet({ limit: rt.dailyLimit });
             logger.info(q, 'scheduled sheet queue');
           }
         } catch (err) {
@@ -135,15 +140,16 @@ async function bootstrap() {
     );
   }
 
+  const rt = settings.runtime();
   server = app.listen(config.port, config.host, () => {
     logger.info(
       {
         host: config.host,
         port: config.port,
-        dryRun: config.dryRun,
-        dailyLimit: config.dailyLimit,
+        dryRun: rt.dryRun,
+        dailyLimit: rt.dailyLimit,
       },
-      'tracksmsapi listening (bind local only)'
+      'tracksmsapi listening — open portal for WhatsApp QR'
     );
     audit('startup', `Listening on ${config.host}:${config.port}`);
   });
@@ -153,6 +159,9 @@ async function shutdown(signal) {
   if (shuttingDown) return;
   shuttingDown = true;
   logger.info({ signal }, 'graceful shutdown');
+  try {
+    if (sheetCronJob) sheetCronJob.stop();
+  } catch (_) {}
   try {
     await stopWorker();
   } catch (_) {}

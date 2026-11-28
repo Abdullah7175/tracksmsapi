@@ -1,0 +1,182 @@
+'use strict';
+
+/**
+ * Runtime settings: .env provides defaults; portal/DB overrides take priority.
+ * Secrets and bind/DB credentials stay in .env only.
+ */
+
+const { config } = require('./config');
+const { queryApp } = require('./db');
+const logger = require('./utils/logger');
+
+const DEFINITIONS = [
+  { key: 'dry_run', type: 'boolean', label: 'Dry run mode', description: 'Simulate sends without WhatsApp', def: () => config.dryRun },
+  { key: 'daily_limit', type: 'number', label: 'Daily send limit', description: 'Hard cap per calendar day (Karachi)', def: () => config.dailyLimit },
+  { key: 'offline_hours', type: 'number', label: 'Offline threshold (hours)', description: 'Trackers silent longer than this are eligible', def: () => config.offlineHours },
+  { key: 'dedup_days', type: 'number', label: 'Customer cooldown (days)', description: 'Do not message same customer again within this many days', def: () => config.dedupDays },
+  { key: 'min_resend_days', type: 'number', label: 'Minimum resend gap (days)', description: 'Absolute minimum days before same customer', def: () => config.minResendDays },
+  { key: 'default_country_code', type: 'string', label: 'Default country code', description: 'e.g. 92 for Pakistan', def: () => config.defaultCountryCode },
+  { key: 'min_delay_sec', type: 'number', label: 'Min delay between messages (sec)', def: () => config.minDelaySec },
+  { key: 'max_delay_sec', type: 'number', label: 'Max delay between messages (sec)', def: () => config.maxDelaySec },
+  { key: 'send_start_hour', type: 'number', label: 'Send window start hour', description: '0-23 in Asia/Karachi', def: () => config.sendStartHour },
+  { key: 'send_end_hour', type: 'number', label: 'Send window end hour', description: '0-23 in Asia/Karachi', def: () => config.sendEndHour },
+  { key: 'warmup_enabled', type: 'boolean', label: 'Warmup enabled', def: () => config.warmupEnabled },
+  { key: 'warmup_day1', type: 'number', label: 'Warmup day 1 limit', def: () => config.warmup[1] },
+  { key: 'warmup_day2', type: 'number', label: 'Warmup day 2 limit', def: () => config.warmup[2] },
+  { key: 'warmup_day3', type: 'number', label: 'Warmup day 3 limit', def: () => config.warmup[3] },
+  { key: 'warmup_day4', type: 'number', label: 'Warmup day 4 limit', def: () => config.warmup[4] },
+  { key: 'batch_pause_every_min', type: 'number', label: 'Batch pause every (min messages)', def: () => config.batchPauseEveryMin },
+  { key: 'batch_pause_every_max', type: 'number', label: 'Batch pause every (max messages)', def: () => config.batchPauseEveryMax },
+  { key: 'batch_pause_min_sec', type: 'number', label: 'Batch pause min (sec)', def: () => config.batchPauseMinSec },
+  { key: 'batch_pause_max_sec', type: 'number', label: 'Batch pause max (sec)', def: () => config.batchPauseMaxSec },
+  { key: 'typing_min_sec', type: 'number', label: 'Typing indicator min (sec)', def: () => config.typingMinSec },
+  { key: 'typing_max_sec', type: 'number', label: 'Typing indicator max (sec)', def: () => config.typingMaxSec },
+  { key: 'opt_out_footer', type: 'string', label: 'Opt-out footer text', def: () => config.optOutFooter },
+  { key: 'circuit_breaker_failures', type: 'number', label: 'Circuit breaker failures', def: () => config.circuitBreakerFailures },
+  { key: 'sheet_sync_cron', type: 'string', label: 'Sheet sync cron', description: 'node-cron expression', def: () => config.sheetSyncCron },
+  { key: 'sheet_auto_queue', type: 'boolean', label: 'Auto-queue after sheet sync', def: () => config.sheetAutoQueue },
+  { key: 'print_qr_terminal', type: 'boolean', label: 'Print QR in terminal', description: 'Keep off — use portal WhatsApp page', def: () => false },
+  { key: 'wa_auto_restore', type: 'boolean', label: 'Restore WhatsApp sessions on startup', def: () => true },
+];
+
+const cache = new Map();
+let loaded = false;
+
+function coerce(type, raw) {
+  if (type === 'boolean') {
+    if (typeof raw === 'boolean') return raw;
+    return ['1', 'true', 'yes', 'on'].includes(String(raw).toLowerCase());
+  }
+  if (type === 'number') {
+    const n = Number(raw);
+    return Number.isFinite(n) ? n : 0;
+  }
+  return String(raw ?? '');
+}
+
+function serialize(type, value) {
+  if (type === 'boolean') return value ? 'true' : 'false';
+  if (type === 'number') return String(Number(value));
+  return String(value ?? '');
+}
+
+async function ensureTable() {
+  await queryApp(`
+    CREATE TABLE IF NOT EXISTS app_settings (
+      setting_key VARCHAR(64) NOT NULL PRIMARY KEY,
+      setting_value TEXT NOT NULL,
+      value_type ENUM('string','number','boolean','json') NOT NULL DEFAULT 'string',
+      label VARCHAR(128) NULL,
+      description VARCHAR(255) NULL,
+      updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+  `);
+}
+
+async function load() {
+  await ensureTable();
+  cache.clear();
+  for (const d of DEFINITIONS) {
+    cache.set(d.key, coerce(d.type, d.def()));
+  }
+  const [rows] = await queryApp('SELECT setting_key, setting_value, value_type FROM app_settings');
+  for (const r of rows) {
+    const def = DEFINITIONS.find((d) => d.key === r.setting_key);
+    if (!def) continue;
+    cache.set(r.setting_key, coerce(def.type, r.setting_value));
+  }
+  loaded = true;
+  logger.info({ count: cache.size }, 'settings loaded');
+  return getAll();
+}
+
+function get(key) {
+  if (!loaded) {
+    const def = DEFINITIONS.find((d) => d.key === key);
+    return def ? coerce(def.type, def.def()) : undefined;
+  }
+  return cache.get(key);
+}
+
+function getAll() {
+  return DEFINITIONS.map((d) => ({
+    key: d.key,
+    type: d.type,
+    label: d.label,
+    description: d.description || '',
+    value: get(d.key),
+    defaultValue: coerce(d.type, d.def()),
+  }));
+}
+
+async function setMany(updates) {
+  const applied = [];
+  for (const [key, value] of Object.entries(updates || {})) {
+    const def = DEFINITIONS.find((d) => d.key === key);
+    if (!def) continue;
+    const coerced = coerce(def.type, value);
+    // Basic validation
+    if (def.type === 'number' && !Number.isFinite(coerced)) continue;
+    if (key === 'daily_limit' && (coerced < 1 || coerced > 2000)) {
+      throw Object.assign(new Error('daily_limit must be 1-2000'), { status: 400 });
+    }
+    if (key === 'send_start_hour' || key === 'send_end_hour') {
+      if (coerced < 0 || coerced > 23) throw Object.assign(new Error(`${key} must be 0-23`), { status: 400 });
+    }
+    await queryApp(
+      `INSERT INTO app_settings (setting_key, setting_value, value_type, label, description)
+       VALUES (?, ?, ?, ?, ?)
+       ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value), value_type = VALUES(value_type),
+         label = VALUES(label), description = VALUES(description)`,
+      [key, serialize(def.type, coerced), def.type, def.label, def.description || null]
+    );
+    cache.set(key, coerced);
+    applied.push({ key, value: coerced });
+  }
+  loaded = true;
+  return applied;
+}
+
+/** Snapshot used by worker / campaign (merged). */
+function runtime() {
+  return {
+    dryRun: Boolean(get('dry_run')),
+    dailyLimit: Number(get('daily_limit')),
+    offlineHours: Number(get('offline_hours')),
+    dedupDays: Number(get('dedup_days')),
+    minResendDays: Number(get('min_resend_days')),
+    defaultCountryCode: String(get('default_country_code')),
+    minDelaySec: Number(get('min_delay_sec')),
+    maxDelaySec: Number(get('max_delay_sec')),
+    sendStartHour: Number(get('send_start_hour')),
+    sendEndHour: Number(get('send_end_hour')),
+    warmupEnabled: Boolean(get('warmup_enabled')),
+    warmup: {
+      1: Number(get('warmup_day1')),
+      2: Number(get('warmup_day2')),
+      3: Number(get('warmup_day3')),
+      4: Number(get('warmup_day4')),
+    },
+    batchPauseEveryMin: Number(get('batch_pause_every_min')),
+    batchPauseEveryMax: Number(get('batch_pause_every_max')),
+    batchPauseMinSec: Number(get('batch_pause_min_sec')),
+    batchPauseMaxSec: Number(get('batch_pause_max_sec')),
+    typingMinSec: Number(get('typing_min_sec')),
+    typingMaxSec: Number(get('typing_max_sec')),
+    optOutFooter: String(get('opt_out_footer') || ''),
+    circuitBreakerFailures: Number(get('circuit_breaker_failures')),
+    sheetSyncCron: String(get('sheet_sync_cron')),
+    sheetAutoQueue: Boolean(get('sheet_auto_queue')),
+    printQrTerminal: Boolean(get('print_qr_terminal')),
+    waAutoRestore: Boolean(get('wa_auto_restore')),
+  };
+}
+
+module.exports = {
+  DEFINITIONS,
+  load,
+  get,
+  getAll,
+  setMany,
+  runtime,
+};

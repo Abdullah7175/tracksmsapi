@@ -1,6 +1,7 @@
 'use strict';
 
 const { config } = require('../config');
+const settings = require('../settings');
 
 /** Calendar day key YYYY-MM-DD in Asia/Karachi (or configured TZ). */
 function dayKey(date = new Date(), timeZone = config.tz) {
@@ -27,7 +28,9 @@ function hourInTz(date = new Date(), timeZone = config.tz) {
 
 function isWithinSendingWindow(date = new Date()) {
   const h = hourInTz(date);
-  return h >= config.sendStartHour && h < config.sendEndHour;
+  const start = Number(settings.get('send_start_hour') ?? config.sendStartHour);
+  const end = Number(settings.get('send_end_hour') ?? config.sendEndHour);
+  return h >= start && h < end;
 }
 
 /** Monday of current week (Asia/Karachi) as YYYY-MM-DD. */
