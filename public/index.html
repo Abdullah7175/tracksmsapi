@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>TrackSMS — Offline Alerts</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div id="login-view" class="login-wrap">
+    <div class="login-card">
+      <p class="brand">TrackSMS</p>
+      <h1>Office portal</h1>
+      <p class="muted">Local network only — WhatsApp offline alerts</p>
+      <form id="login-form">
+        <label>Username<input id="username" autocomplete="username" required /></label>
+        <label>Password<input id="password" type="password" autocomplete="current-password" required /></label>
+        <button type="submit">Sign in</button>
+        <p id="login-error" class="error" hidden></p>
+      </form>
+    </div>
+  </div>
+
+  <div id="app-view" class="app" hidden>
+    <header class="top">
+      <div>
+        <p class="brand">TrackSMS</p>
+        <p class="muted" id="header-meta">—</p>
+      </div>
+      <div class="top-actions">
+        <span id="wa-badge" class="badge">WA: —</span>
+        <span id="dry-badge" class="badge">DRY</span>
+        <button type="button" id="btn-logout" class="ghost">Logout</button>
+      </div>
+    </header>
+
+    <section class="grid stats">
+      <article><h3>Today sent</h3><p id="stat-sent">0</p><span id="stat-quota">of 0</span></article>
+      <article><h3>Queue pending</h3><p id="stat-pending">0</p></article>
+      <article><h3>Sheet open</h3><p id="stat-sheet">0</p></article>
+      <article><h3>Worker</h3><p id="stat-worker">—</p></article>
+    </section>
+
+    <section class="panel actions">
+      <button type="button" id="btn-refresh">Refresh status</button>
+      <button type="button" id="btn-sync">Sync offline sheet</button>
+      <button type="button" id="btn-queue">Queue eligible</button>
+      <button type="button" id="btn-pause" class="warn">Pause worker</button>
+      <button type="button" id="btn-resume">Resume worker</button>
+      <button type="button" id="btn-qr">Show QR</button>
+    </section>
+
+    <section class="split">
+      <div class="panel">
+        <h2>WhatsApp QR</h2>
+        <div id="qr-box" class="qr-box muted">No QR — connect or already linked</div>
+      </div>
+      <div class="panel">
+        <h2>Offline preview</h2>
+        <pre id="preview-box" class="code">Click “Sync” or load preview…</pre>
+        <button type="button" id="btn-preview" class="ghost">Load GPS preview</button>
+      </div>
+    </section>
+
+    <section class="panel">
+      <h2>Weekly sheet <span id="week-label" class="muted"></span></h2>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Phone</th>
+              <th>Objects</th>
+              <th>Count</th>
+              <th>Status</th>
+              <th>Skip</th>
+              <th>Oldest offline</th>
+            </tr>
+          </thead>
+          <tbody id="sheet-body"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="panel">
+      <h2>Recent messages</h2>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>ID</th>
+              <th>Phone</th>
+              <th>Status</th>
+              <th>Objects</th>
+              <th>Error</th>
+              <th>Created</th>
+            </tr>
+          </thead>
+          <tbody id="msg-body"></tbody>
+        </table>
+      </div>
+    </section>
+  </div>
+
+  <script src="/app.js"></script>
+</body>
+</html>
