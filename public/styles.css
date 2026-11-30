@@ -444,6 +444,41 @@ td { font-family: var(--mono); font-size: 0.78rem; color: var(--ink-soft); }
   font-size: 0.92rem;
 }
 
+.soft-hr {
+  border: 0;
+  border-top: 1px solid var(--line);
+  margin: 0.35rem 0;
+}
+
+.test-form {
+  display: grid;
+  gap: 0.75rem;
+  max-width: 520px;
+}
+.test-form label {
+  display: grid;
+  gap: 0.3rem;
+  font-size: 0.86rem;
+  color: var(--ink-soft);
+}
+.test-form input[type="text"],
+.test-form input:not([type]) {
+  border: 1px solid var(--line-strong);
+  background: #fbfcfd;
+  border-radius: 10px;
+  padding: 0.65rem 0.75rem;
+  font: inherit;
+  color: var(--ink);
+}
+.test-form .check-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.55rem;
+  grid-template-columns: none;
+}
+.test-form .check-row span { line-height: 1.35; }
+.test-form .btn { justify-self: start; }
+
 @media (max-width: 980px) {
   .shell { grid-template-columns: 1fr; }
   .sidebar {

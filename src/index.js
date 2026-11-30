@@ -117,7 +117,19 @@ async function bootstrap() {
     logger.info('WA account ready — worker may send when unpaused and in window');
   });
 
+  const rtBoot = settings.runtime();
+  // Manual control: do not send until operator clicks Start sending
+  if (rtBoot.workerStartPaused) {
+    await setPaused(true, 'awaiting_manual_start');
+  }
+
   startWorker();
+
+  if (rtBoot.sheetSyncOnStartup) {
+    syncOfflineSheet()
+      .then((sync) => logger.info(sync, 'startup sheet sync'))
+      .catch((err) => logger.error({ err: err.message }, 'startup sheet sync failed'));
+  }
 
   const cronExpr = settings.runtime().sheetSyncCron;
   if (cron.validate(cronExpr)) {

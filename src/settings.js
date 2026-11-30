@@ -37,6 +37,20 @@ const DEFINITIONS = [
   { key: 'sheet_auto_queue', type: 'boolean', label: 'Auto-queue after sheet sync', def: () => config.sheetAutoQueue },
   { key: 'print_qr_terminal', type: 'boolean', label: 'Print QR in terminal', description: 'Keep off — use portal WhatsApp page', def: () => false },
   { key: 'wa_auto_restore', type: 'boolean', label: 'Restore WhatsApp sessions on startup', def: () => true },
+  {
+    key: 'worker_start_paused',
+    type: 'boolean',
+    label: 'Start sending paused',
+    description: 'On boot, do not send until you click Start sending',
+    def: () => true,
+  },
+  {
+    key: 'sheet_sync_on_startup',
+    type: 'boolean',
+    label: 'Sync offline sheet on startup',
+    description: 'Pull offline customers from GPS DB when the app starts',
+    def: () => true,
+  },
 ];
 
 const cache = new Map();
@@ -169,6 +183,8 @@ function runtime() {
     sheetAutoQueue: Boolean(get('sheet_auto_queue')),
     printQrTerminal: Boolean(get('print_qr_terminal')),
     waAutoRestore: Boolean(get('wa_auto_restore')),
+    workerStartPaused: Boolean(get('worker_start_paused')),
+    sheetSyncOnStartup: Boolean(get('sheet_sync_on_startup')),
   };
 }
 

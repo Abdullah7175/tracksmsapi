@@ -12,7 +12,13 @@ const {
   reconnectAccount,
   deleteAccount,
   getSession,
+  getClient,
+  isReady,
 } = require('../whatsapp/client');
+const { normalizePhone, toWhatsAppId } = require('../utils/phone');
+const { maskPhone } = require('../utils/mask');
+const { audit } = require('../db');
+const { appendFooter } = require('../utils/templates');
 
 const router = express.Router();
 
@@ -107,6 +113,64 @@ router.get('/qr', (req, res) => {
     return res.status(404).json({ error: 'no_qr', state });
   }
   res.json({ state, qr: dataUrl });
+});
+
+/**
+ * Immediate test send (bypasses campaign queue / daily limit / cooldown).
+ * Use your own number first. Set live=true to actually hit WhatsApp even if Dry Run is on.
+ */
+router.post('/test-send', async (req, res, next) => {
+  try {
+    const parsed = z
+      .object({
+        number: z.string().min(5).max(30),
+        text: z.string().min(1).max(1000).default('TrackSMS test message'),
+        live: z.boolean().optional().default(false),
+      })
+      .safeParse(req.body || {});
+    if (!parsed.success) return res.status(400).json({ error: 'validation' });
+
+    const norm = normalizePhone(parsed.data.number);
+    if (!norm.ok) return res.status(400).json({ error: norm.error });
+
+    const text = appendFooter(parsed.data.text);
+    const masked = maskPhone(norm.phone);
+
+    if (!parsed.data.live) {
+      await audit('test_send_dry', 'Test send simulated (live=false)', { phoneMasked: masked });
+      return res.json({
+        ok: true,
+        mode: 'simulated',
+        phone: masked,
+        hint: 'Pass live:true to send a real WhatsApp message (even if Dry Run is enabled).',
+      });
+    }
+
+    if (!isReady()) {
+      return res.status(409).json({ error: 'whatsapp_not_ready', hint: 'Connect WhatsApp first' });
+    }
+    const wa = getClient();
+    if (!wa) return res.status(409).json({ error: 'whatsapp_no_client' });
+
+    const jid = toWhatsAppId(norm.phone);
+    let numberId = null;
+    try {
+      numberId = await wa.getNumberId(jid);
+    } catch (_) {
+      numberId = null;
+    }
+    if (!numberId) {
+      return res.status(400).json({ error: 'not_on_whatsapp', phone: masked });
+    }
+
+    const chatId = numberId._serialized || jid;
+    await wa.sendMessage(chatId, text);
+    await audit('test_send_live', 'Live test WhatsApp sent', { phoneMasked: masked });
+
+    res.json({ ok: true, mode: 'live', phone: masked });
+  } catch (err) {
+    next(err);
+  }
 });
 
 module.exports = router;

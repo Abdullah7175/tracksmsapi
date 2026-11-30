@@ -144,6 +144,13 @@
         ? 'Running'
         : 'Stopped';
 
+    const sendState = document.getElementById('send-state');
+    if (sendState) {
+      sendState.textContent = s.worker.paused
+        ? `Sending STOPPED${s.worker.pause_reason ? ` (${s.worker.pause_reason})` : ''}. Queue will wait.`
+        : 'Sending STARTED — worker will process queue in the send window.';
+    }
+
     const appDb = s.databases?.app || {};
     const gpsDb = s.databases?.gps || {};
     document.getElementById('stat-app-db').textContent = appDb.ok ? 'Connected' : 'Down';
@@ -369,15 +376,18 @@
     const active = document.querySelector('.nav-item.active')?.dataset.page || 'dashboard';
     showPage(active);
   };
-  document.getElementById('btn-sync').onclick = async () => {
-    try {
-      const r = await api('/api/campaign/sync', { method: 'POST', body: '{}' });
-      alert(`Synced: ${r.customers} customers, +${r.inserted} new`);
-      await refreshDashboard();
-    } catch (e) {
-      alert(e.message);
-    }
-  };
+  async function syncSheet() {
+    const r = await api('/api/campaign/sync', { method: 'POST', body: '{}' });
+    alert(`Synced: ${r.customers} customers, +${r.inserted} new / ${r.updated} updated`);
+    await refreshDashboard();
+    await refreshSheet().catch(() => {});
+  }
+
+  document.getElementById('btn-sync').onclick = () => syncSheet().catch((e) => alert(e.message));
+  const btnSyncCampaign = document.getElementById('btn-sync-campaign');
+  if (btnSyncCampaign) {
+    btnSyncCampaign.onclick = () => syncSheet().catch((e) => alert(e.message));
+  }
   document.getElementById('btn-queue').onclick = async () => {
     if (!confirm('Queue eligible sheet rows for sending?')) return;
     try {
@@ -389,13 +399,40 @@
     }
   };
   document.getElementById('btn-pause').onclick = async () => {
-    await api('/api/queue/pause', { method: 'POST', body: JSON.stringify({ reason: 'manual_ui' }) });
+    await api('/api/queue/pause', { method: 'POST', body: JSON.stringify({ reason: 'manual_stop' }) });
     await refreshStatus();
   };
   document.getElementById('btn-resume').onclick = async () => {
+    if (!confirm('Start sending queued messages now (within send window / limits)?')) return;
     await api('/api/queue/resume', { method: 'POST', body: '{}' });
     await refreshStatus();
   };
+
+  document.getElementById('test-send-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const out = document.getElementById('test-send-result');
+    hide(out);
+    try {
+      const data = await api('/api/whatsapp/test-send', {
+        method: 'POST',
+        body: JSON.stringify({
+          number: document.getElementById('test-number').value,
+          text: document.getElementById('test-text').value,
+          live: document.getElementById('test-live').checked,
+        }),
+      });
+      out.textContent =
+        data.mode === 'live'
+          ? `Live WhatsApp sent to ${data.phone}`
+          : `Simulated only (${data.phone}). Check “Send live WhatsApp” for a real test.`;
+      out.className = 'hint';
+      show(out);
+    } catch (err) {
+      out.textContent = err.message;
+      out.className = 'form-error';
+      show(out);
+    }
+  });
   document.getElementById('btn-preview').onclick = async () => {
     const box = document.getElementById('preview-box');
     box.textContent = 'Loading…';

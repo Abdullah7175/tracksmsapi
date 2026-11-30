@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Sora:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/styles.css?v=2" />
+  <link rel="stylesheet" href="/styles.css?v=3" />
 </head>
 <body>
   <!-- LOGIN (only view until authenticated) -->
@@ -124,16 +124,18 @@
 
             <section class="block">
               <header class="block-head">
-                <h3>Quick actions</h3>
+                <h3>Sending control</h3>
               </header>
               <div class="action-stack">
-                <button type="button" id="btn-sync" class="btn btn-primary">Sync offline sheet</button>
-                <button type="button" id="btn-queue" class="btn btn-secondary">Queue eligible</button>
+                <p id="send-state" class="hint">Sending is paused until you start it.</p>
                 <div class="action-row">
-                  <button type="button" id="btn-pause" class="btn btn-warn">Pause</button>
-                  <button type="button" id="btn-resume" class="btn btn-secondary">Resume</button>
+                  <button type="button" id="btn-resume" class="btn btn-primary">Start sending</button>
+                  <button type="button" id="btn-pause" class="btn btn-warn">Stop sending</button>
                 </div>
-                <p class="hint">Use Campaign for sheet details and GPS preview.</p>
+                <hr class="soft-hr" />
+                <button type="button" id="btn-sync" class="btn btn-secondary">Sync offline sheet now</button>
+                <button type="button" id="btn-queue" class="btn btn-secondary">Queue eligible</button>
+                <p class="hint">Sheet is not loaded until you sync (or on app restart / cron). Campaign page shows rows.</p>
               </div>
             </section>
           </div>
@@ -176,6 +178,31 @@
             </header>
             <div id="wa-accounts" class="wa-grid"></div>
           </section>
+
+          <section class="block">
+            <header class="block-head">
+              <div>
+                <h3>Test message</h3>
+                <p class="hint">Send one message to your own number to verify WhatsApp. Does not use campaign queue/limit.</p>
+              </div>
+            </header>
+            <form id="test-send-form" class="test-form">
+              <label>
+                <span>Phone (e.g. 03001234567)</span>
+                <input id="test-number" required placeholder="03XXXXXXXXX" />
+              </label>
+              <label>
+                <span>Message</span>
+                <input id="test-text" value="TrackSMS test — please ignore." />
+              </label>
+              <label class="check-row">
+                <input id="test-live" type="checkbox" />
+                <span>Send live WhatsApp (required for a real test; works even if Dry Run is on)</span>
+              </label>
+              <button type="submit" class="btn btn-primary">Send test</button>
+              <p id="test-send-result" class="hint view-hidden"></p>
+            </form>
+          </section>
         </section>
 
         <!-- CAMPAIGN -->
@@ -184,9 +211,12 @@
             <header class="block-head">
               <div>
                 <h3>Weekly offline sheet <span id="week-label" class="soft"></span></h3>
-                <p class="hint">Customers with trackers offline longer than the threshold.</p>
+                <p class="hint">Click Sync on Dashboard first. Auto-sync also runs on app start and on the cron schedule.</p>
               </div>
-              <button type="button" id="btn-preview" class="btn btn-ghost">GPS preview</button>
+              <div class="inline-form">
+                <button type="button" id="btn-sync-campaign" class="btn btn-secondary">Sync now</button>
+                <button type="button" id="btn-preview" class="btn btn-ghost">GPS preview</button>
+              </div>
             </header>
             <pre id="preview-box" class="code view-hidden"></pre>
             <div class="table-wrap">
@@ -225,6 +255,6 @@
     </div>
   </div>
 
-  <script src="/app.js?v=2"></script>
+  <script src="/app.js?v=3"></script>
 </body>
 </html>
