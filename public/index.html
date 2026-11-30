@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Sora:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/styles.css?v=5" />
+  <link rel="stylesheet" href="/styles.css?v=6" />
 </head>
 <body>
   <!-- LOGIN (only view until authenticated) -->
@@ -115,15 +115,15 @@
                   <strong id="stat-gps-objects">—</strong>
                   <em>total in gs DB</em>
                 </li>
-                <li>
+                <li class="clickable" id="goto-offline-all" title="Open offline object list">
                   <span>Offline (all)</span>
                   <strong id="stat-gps-offline">—</strong>
-                  <em id="stat-offline-hours">≥ 48h silent</em>
+                  <em id="stat-offline-hours">≥ 48h silent · click to open</em>
                 </li>
-                <li>
+                <li class="clickable" id="goto-sms-ready" title="Open SMS-ready + skipped list">
                   <span>SMS-ready offline</span>
                   <strong id="stat-gps-sms-ready">—</strong>
-                  <em id="stat-gps-invalid">valid phone in Transport model</em>
+                  <em id="stat-gps-invalid">click to open list · fix invalid phones</em>
                 </li>
               </ul>
             </section>
@@ -216,16 +216,50 @@
           <section class="block">
             <header class="block-head">
               <div>
-                <h3>Weekly offline sheet <span id="week-label" class="soft"></span></h3>
-                <p class="hint">Click Sync on Dashboard first. Auto-sync also runs on app start and on the cron schedule.</p>
+                <h3>Offline lists <span id="week-label" class="soft"></span></h3>
+                <p class="hint">
+                  Data is from last Sync (app DB). Fix invalid Transport model values in GPS, then Sync again.
+                  Customers already queued/sent this week are not messaged again.
+                </p>
               </div>
               <div class="inline-form">
                 <button type="button" id="btn-sync-campaign" class="btn btn-secondary">Sync now</button>
-                <button type="button" id="btn-preview" class="btn btn-ghost">GPS preview</button>
+                <button type="button" id="btn-preview" class="btn btn-ghost">Sheet preview</button>
               </div>
             </header>
+
+            <div class="seg-tabs" id="campaign-tabs" role="tablist">
+              <button type="button" class="seg active" data-tab="ready">SMS-ready</button>
+              <button type="button" class="seg" data-tab="invalid">Skipped phones</button>
+              <button type="button" class="seg" data-tab="all">All offline</button>
+              <button type="button" class="seg" data-tab="customers">Customers (SMS)</button>
+            </div>
+            <p id="campaign-tab-meta" class="hint"></p>
             <pre id="preview-box" class="code view-hidden"></pre>
-            <div class="table-wrap">
+
+            <div id="objects-panel" class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>IMEI</th>
+                    <th>Object name</th>
+                    <th>Transport model</th>
+                    <th>Phone</th>
+                    <th>Offline since</th>
+                    <th>Hours</th>
+                    <th>Status</th>
+                  </tr>
+                </thead>
+                <tbody id="objects-body"></tbody>
+              </table>
+              <div class="pager">
+                <button type="button" id="btn-obj-prev" class="btn btn-ghost">Prev</button>
+                <span id="obj-page-label" class="hint">—</span>
+                <button type="button" id="btn-obj-next" class="btn btn-ghost">Next</button>
+              </div>
+            </div>
+
+            <div id="customers-panel" class="table-wrap view-hidden">
               <table>
                 <thead>
                   <tr>
@@ -278,6 +312,6 @@
     </div>
   </div>
 
-  <script src="/app.js?v=5"></script>
+  <script src="/app.js?v=6"></script>
 </body>
 </html>

@@ -48,18 +48,125 @@ async function customerCooldown(phone) {
   return { blocked: false, daysSince, lastSentAt: last };
 }
 
+async function ensureOfflineSyncObjectsTable() {
+  await queryApp(`
+    CREATE TABLE IF NOT EXISTS offline_sync_objects (
+      id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+      week_key CHAR(10) NOT NULL,
+      imei VARCHAR(32) NOT NULL,
+      name VARCHAR(255) NULL,
+      plate VARCHAR(64) NULL,
+      phone_raw VARCHAR(80) NULL,
+      phone VARCHAR(20) NULL,
+      phone_status ENUM('ready','invalid_phone','no_phone') NOT NULL DEFAULT 'no_phone',
+      skip_reason VARCHAR(64) NULL,
+      dt_server DATETIME NULL,
+      offline_hours DECIMAL(10,1) NULL,
+      synced_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+      UNIQUE KEY uq_sync_obj_week_imei (week_key, imei),
+      INDEX idx_sync_obj_status (week_key, phone_status),
+      INDEX idx_sync_obj_synced (synced_at)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+  `);
+}
+
 /**
- * Sync weekly offline sheet from live GPS DB.
- * Adds newly offline objects; respects same-customer cooldown.
+ * Persist per-object offline snapshot into app DB (replaces this week's set).
+ * Portal lists read this table — never live gs after sync.
+ */
+async function persistObjectSnapshot(week, objects) {
+  await ensureOfflineSyncObjectsTable();
+  const syncAt = new Date();
+  const chunkSize = 80;
+
+  for (let i = 0; i < objects.length; i += chunkSize) {
+    const chunk = objects.slice(i, i + chunkSize);
+    const placeholders = chunk.map(() => '(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').join(',');
+    const params = [];
+    for (const obj of chunk) {
+      params.push(
+        week,
+        obj.imei,
+        obj.name,
+        obj.plate || null,
+        obj.phoneRaw || null,
+        obj.phone || null,
+        obj.phoneStatus,
+        obj.skipReason,
+        obj.dtServer,
+        obj.offlineHours,
+        syncAt
+      );
+    }
+    await queryApp(
+      `INSERT INTO offline_sync_objects
+        (week_key, imei, name, plate, phone_raw, phone, phone_status, skip_reason,
+         dt_server, offline_hours, synced_at)
+       VALUES ${placeholders}
+       ON DUPLICATE KEY UPDATE
+         name = VALUES(name),
+         plate = VALUES(plate),
+         phone_raw = VALUES(phone_raw),
+         phone = VALUES(phone),
+         phone_status = VALUES(phone_status),
+         skip_reason = VALUES(skip_reason),
+         dt_server = VALUES(dt_server),
+         offline_hours = VALUES(offline_hours),
+         synced_at = VALUES(synced_at)`,
+      params
+    );
+  }
+
+  // Drop objects that are no longer offline this week (came back online / inactive)
+  await queryApp(
+    'DELETE FROM offline_sync_objects WHERE week_key = ? AND synced_at < ?',
+    [week, syncAt]
+  );
+}
+
+function sheetRowUnchanged(existing, next) {
+  const sameDt = (a, b) => {
+    const ta = a ? new Date(a).getTime() : 0;
+    const tb = b ? new Date(b).getTime() : 0;
+    return ta === tb;
+  };
+  return (
+    String(existing.phone_raw || '') === String(next.phoneRaw || '') &&
+    Number(existing.object_count) === next.objectCount &&
+    String(existing.object_imeis || '') === next.imeis &&
+    String(existing.object_names || '') === next.names &&
+    sameDt(existing.oldest_offline_at, next.oldestOfflineAt) &&
+    sameDt(existing.newest_offline_at, next.newestOfflineAt) &&
+    Number(existing.eligible) === next.eligible &&
+    String(existing.skip_reason || '') === String(next.skipReason || '') &&
+    String(existing.status) === next.status
+  );
+}
+
+/**
+ * Sync weekly offline sheet from live GPS DB into app DB.
+ * - Same data on re-sync: no customer-row rewrite
+ * - New offline customers: inserted
+ * - Already queued/sent this week: never reopened / never re-SMS
  */
 async function syncOfflineSheet(options = {}) {
   const wk = options.weekKey || weekKey();
   const inventory = await getGpsInventoryCounts({ hours: options.hours });
-  const { objects, stats: offlineStats } = await getOfflineObjects({ hours: options.hours });
-  const groups = groupByCustomer(objects);
+  const {
+    objects: allOffline,
+    ready,
+    stats: offlineStats,
+  } = await getOfflineObjects({ hours: options.hours });
+
+  await persistObjectSnapshot(wk, allOffline);
+
+  const groups = groupByCustomer(ready);
 
   let inserted = 0;
   let updated = 0;
+  let unchanged = 0;
   let blocked = 0;
 
   for (const g of groups) {
@@ -85,22 +192,76 @@ async function syncOfflineSheet(options = {}) {
     const names = g.names.join('|');
 
     const [existing] = await queryApp(
-      'SELECT id, status, queued_message_id FROM offline_sheet WHERE week_key = ? AND phone = ?',
+      `SELECT id, status, queued_message_id, phone_raw, object_count, object_imeis,
+              object_names, oldest_offline_at, newest_offline_at, eligible, skip_reason
+       FROM offline_sheet WHERE week_key = ? AND phone = ?`,
       [wk, g.phone]
     );
 
     if (existing.length) {
-      // Do not reopen already queued/sent rows; still refresh object lists
-      const keepStatus = ['queued', 'sent'].includes(existing[0].status)
-        ? existing[0].status
-        : status;
+      const row = existing[0];
+      // Never reopen already queued/sent — those customers already got (or will get) SMS this week
+      if (['queued', 'sent'].includes(row.status)) {
+        const nextLocked = {
+          phoneRaw: g.phoneRaw,
+          objectCount: g.objects.length,
+          imeis,
+          names,
+          oldestOfflineAt: g.oldestOfflineAt,
+          newestOfflineAt: g.newestOfflineAt,
+          eligible: row.eligible,
+          skipReason: row.skip_reason,
+          status: row.status,
+        };
+        if (
+          sheetRowUnchanged(
+            { ...row, status: row.status },
+            nextLocked
+          )
+        ) {
+          unchanged += 1;
+        } else {
+          await queryApp(
+            `UPDATE offline_sheet SET
+               phone_raw = ?, object_count = ?, object_imeis = ?, object_names = ?,
+               oldest_offline_at = ?, newest_offline_at = ?, synced_at = NOW()
+             WHERE id = ?`,
+            [
+              g.phoneRaw,
+              g.objects.length,
+              imeis,
+              names,
+              g.oldestOfflineAt,
+              g.newestOfflineAt,
+              row.id,
+            ]
+          );
+          updated += 1;
+        }
+        continue;
+      }
+
+      const next = {
+        phoneRaw: g.phoneRaw,
+        objectCount: g.objects.length,
+        imeis,
+        names,
+        oldestOfflineAt: g.oldestOfflineAt,
+        newestOfflineAt: g.newestOfflineAt,
+        eligible,
+        skipReason,
+        status,
+      };
+      if (sheetRowUnchanged(row, next)) {
+        unchanged += 1;
+        continue;
+      }
+
       await queryApp(
         `UPDATE offline_sheet SET
            phone_raw = ?, object_count = ?, object_imeis = ?, object_names = ?,
            oldest_offline_at = ?, newest_offline_at = ?,
-           eligible = IF(status IN ('queued','sent'), eligible, ?),
-           skip_reason = IF(status IN ('queued','sent'), skip_reason, ?),
-           status = ?, synced_at = NOW()
+           eligible = ?, skip_reason = ?, status = ?, synced_at = NOW()
          WHERE id = ?`,
         [
           g.phoneRaw,
@@ -111,8 +272,8 @@ async function syncOfflineSheet(options = {}) {
           g.newestOfflineAt,
           eligible,
           skipReason,
-          keepStatus,
-          existing[0].id,
+          status,
+          row.id,
         ]
       );
       updated += 1;
@@ -144,16 +305,17 @@ async function syncOfflineSheet(options = {}) {
     meta: {
       weekKey: wk,
       customers: groups.length,
-      objectsSmsReady: objects.length,
+      objectsSmsReady: ready.length,
       invalidPhones: offlineStats.invalidPhones,
       inventory,
       inserted,
       updated,
+      unchanged,
       blocked,
     },
   });
 
-  // Cache snapshot in app DB so dashboard never needs live gs counts
+  // Cache snapshot counts in app DB so dashboard never needs live gs counts
   try {
     await queryApp(`
       CREATE TABLE IF NOT EXISTS sync_meta (
@@ -170,7 +332,6 @@ async function syncOfflineSheet(options = {}) {
         updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
     `);
-    // Ensure extra columns for clearer stats (ignore if already exist)
     try {
       await queryApp('ALTER TABLE sync_meta ADD COLUMN gps_offline_sms_ready INT UNSIGNED NULL');
     } catch (_) {}
@@ -199,7 +360,7 @@ async function syncOfflineSheet(options = {}) {
         wk,
         inventory.totalObjects,
         inventory.offlineObjects,
-        objects.length,
+        ready.length,
         offlineStats.invalidPhones,
         groups.length,
         inserted,
@@ -215,11 +376,12 @@ async function syncOfflineSheet(options = {}) {
     {
       wk,
       customers: groups.length,
-      smsReady: objects.length,
+      smsReady: ready.length,
       offlineAll: inventory.offlineObjects,
       total: inventory.totalObjects,
       inserted,
       updated,
+      unchanged,
       blocked,
     },
     'offline sheet synced'
@@ -228,14 +390,51 @@ async function syncOfflineSheet(options = {}) {
   return {
     weekKey: wk,
     customers: groups.length,
-    objects: objects.length,
+    objects: ready.length,
     totalObjects: inventory.totalObjects,
     offlineObjects: inventory.offlineObjects,
     invalidPhones: offlineStats.invalidPhones,
     inserted,
     updated,
+    unchanged,
     blocked,
   };
+}
+
+async function listSyncObjects(week = weekKey(), { limit = 100, offset = 0, filter = 'ready' } = {}) {
+  await ensureOfflineSyncObjectsTable();
+  const params = [week];
+  let where = 'week_key = ?';
+  if (filter === 'ready') {
+    where += " AND phone_status = 'ready'";
+  } else if (filter === 'invalid' || filter === 'invalid_phone') {
+    where += " AND phone_status = 'invalid_phone'";
+  } else if (filter === 'no_phone') {
+    where += " AND phone_status = 'no_phone'";
+  } else if (filter === 'skipped') {
+    where += " AND phone_status IN ('invalid_phone','no_phone')";
+  }
+  // filter === 'all' => no extra clause
+
+  const [[{ total }]] = await queryApp(
+    `SELECT COUNT(*) AS total FROM offline_sync_objects WHERE ${where}`,
+    params
+  );
+  const [rows] = await queryApp(
+    `SELECT * FROM offline_sync_objects WHERE ${where}
+     ORDER BY dt_server ASC, imei ASC
+     LIMIT ? OFFSET ?`,
+    [...params, limit, offset]
+  );
+
+  const [counts] = await queryApp(
+    `SELECT phone_status, COUNT(*) AS c FROM offline_sync_objects WHERE week_key = ? GROUP BY phone_status`,
+    [week]
+  );
+  const byStatus = { ready: 0, invalid_phone: 0, no_phone: 0 };
+  for (const r of counts) byStatus[r.phone_status] = r.c;
+
+  return { weekKey: week, filter, total, rows, byStatus };
 }
 
 /**
@@ -277,6 +476,23 @@ async function queueEligibleFromSheet(options = {}) {
           results.skipped += 1;
           continue;
         }
+      }
+
+      // Already sent this campaign week — never queue again
+      const [sentWeek] = await queryApp(
+        `SELECT id FROM messages
+         WHERE phone = ? AND campaign_week = ? AND status = 'sent'
+         LIMIT 1`,
+        [row.phone, wk]
+      );
+      if (sentWeek.length) {
+        await queryApp(
+          `UPDATE offline_sheet SET status = 'sent', eligible = 0, skip_reason = 'already_sent_week',
+             queued_message_id = ? WHERE id = ?`,
+          [sentWeek[0].id, row.id]
+        );
+        results.skipped += 1;
+        continue;
       }
 
       // Dedup pending queue for same phone
@@ -367,6 +583,7 @@ module.exports = {
   syncOfflineSheet,
   queueEligibleFromSheet,
   listSheet,
+  listSyncObjects,
   dayKey,
   weekKey,
 };

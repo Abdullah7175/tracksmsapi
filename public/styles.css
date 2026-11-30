@@ -76,6 +76,7 @@ body {
 
 .hint { margin: 0; color: var(--muted); font-size: 0.85rem; line-height: 1.45; }
 .soft { color: var(--muted); font-weight: 500; }
+.mono { font-family: var(--mono); font-size: 0.82rem; }
 .form-error { color: var(--danger); margin: 0.75rem 0 0; font-size: 0.9rem; }
 
 /* ── Login (standalone full screen) ───────────────── */
@@ -315,6 +316,17 @@ body {
   border-top: 1px solid var(--line);
 }
 .link-list li:first-child { border-top: 0; padding-top: 0.15rem; }
+.link-list li.clickable {
+  cursor: pointer;
+  border-radius: 10px;
+  margin: 0 -0.35rem;
+  padding-left: 0.35rem;
+  padding-right: 0.35rem;
+  transition: background 0.15s ease;
+}
+.link-list li.clickable:hover {
+  background: var(--accent-soft);
+}
 .link-list span { color: var(--ink-soft); font-size: 0.9rem; }
 .link-list strong { text-align: right; font-size: 0.95rem; }
 .link-list em {
@@ -409,6 +421,48 @@ td { font-family: var(--mono); font-size: 0.78rem; color: var(--ink-soft); }
 .wa-card .qr img { max-width: 210px; }
 .wa-card .btns { display: flex; flex-wrap: wrap; gap: 0.4rem; }
 .wa-card .btns .btn { padding: 0.45rem 0.7rem; font-size: 0.8rem; }
+
+.seg-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin: 0.25rem 0 0.75rem;
+}
+.seg-tabs .seg {
+  border: 1px solid var(--line-strong);
+  background: #fff;
+  color: var(--ink-soft);
+  border-radius: 999px;
+  padding: 0.45rem 0.9rem;
+  font: inherit;
+  font-size: 0.82rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+.seg-tabs .seg.active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+.pager {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.75rem;
+  padding: 0.75rem 0.25rem 0.25rem;
+}
+.badge-soft {
+  display: inline-block;
+  padding: 0.15rem 0.45rem;
+  border-radius: 6px;
+  font-size: 0.75rem;
+  font-weight: 600;
+  background: #eef3f6;
+  color: var(--ink-soft);
+}
+.badge-soft.ok { background: var(--ok-soft); color: var(--ok); }
+.badge-soft.warn { background: var(--warn-soft); color: var(--warn); }
+.badge-soft.bad { background: var(--bad-soft); color: var(--danger); }
 
 .tpl-list {
   display: grid;

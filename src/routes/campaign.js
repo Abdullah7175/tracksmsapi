@@ -6,6 +6,7 @@ const {
   syncOfflineSheet,
   queueEligibleFromSheet,
   listSheet,
+  listSyncObjects,
   weekKey,
 } = require('../campaign/offline-sheet');
 const { getOfflineObjects, groupByCustomer } = require('../adapters/gps-source');
@@ -60,6 +61,31 @@ router.get('/sheet', async (req, res, next) => {
   }
 });
 
+/**
+ * Object-level offline list from app DB snapshot (after sync).
+ * filter=ready|invalid|no_phone|skipped|all
+ */
+router.get('/objects', async (req, res, next) => {
+  try {
+    const wk = req.query.week || weekKey();
+    const limit = Math.min(parseInt(req.query.limit || '200', 10), 1000);
+    const offset = Math.max(parseInt(req.query.offset || '0', 10), 0);
+    const filter = String(req.query.filter || 'ready');
+    const data = await listSyncObjects(wk, { limit, offset, filter });
+    data.rows = data.rows.map((r) => ({
+      ...r,
+      phone_masked: r.phone ? maskPhone(r.phone) : null,
+      // Keep phone_raw visible so invalid Transport model values can be corrected in GPS
+      phone: undefined,
+    }));
+    data.source = 'app_db_snapshot';
+    data.hint = 'From last Sync — not live gs. Fix Transport model in GPS, then Sync again.';
+    res.json(data);
+  } catch (err) {
+    next(err);
+  }
+});
+
 router.get('/preview', async (req, res, next) => {
   try {
     // Default: use cached offline_sheet (no live gs hit).
@@ -81,11 +107,11 @@ router.get('/preview', async (req, res, next) => {
       });
     }
 
-    const { objects, stats } = await getOfflineObjects();
-    const groups = groupByCustomer(objects);
+    const { ready, stats } = await getOfflineObjects();
+    const groups = groupByCustomer(ready);
     res.json({
       source: 'live_gps',
-      objectCount: objects.length,
+      objectCount: ready.length,
       stats,
       customerCount: groups.length,
       sample: groups.slice(0, 20).map((g) => ({

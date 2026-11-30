@@ -8,6 +8,7 @@
  * (UI label: "Transport model"), NOT in sim_number.
  *
  * Offline rule: dt_server older than OFFLINE_HOURS (default 48).
+ * Live queries run only during sheet sync — portal reads the app DB cache.
  */
 
 const { queryGps } = require('../db');
@@ -15,10 +16,49 @@ const { config } = require('../config');
 const { normalizePhone } = require('../utils/phone');
 const logger = require('../utils/logger');
 
+function mapRow(r, seconds) {
+  const offlineSec =
+    r.offline_seconds != null ? Number(r.offline_seconds) : seconds + 1;
+  const phoneRaw = r.phone_raw != null ? String(r.phone_raw).trim() : '';
+  const displayName = r.plate_number
+    ? `${r.name || r.imei} (${r.plate_number})`
+    : r.name || String(r.imei);
+
+  let phoneStatus = 'no_phone';
+  let phone = null;
+  let skipReason = 'no_phone';
+
+  if (phoneRaw) {
+    const norm = normalizePhone(phoneRaw);
+    if (norm.ok) {
+      phoneStatus = 'ready';
+      phone = norm.phone;
+      skipReason = null;
+    } else {
+      phoneStatus = 'invalid_phone';
+      skipReason = norm.error || 'invalid_phone';
+    }
+  }
+
+  return {
+    imei: String(r.imei),
+    name: r.name || String(r.imei),
+    plate: r.plate_number || '',
+    phoneRaw,
+    phone,
+    phoneStatus,
+    skipReason,
+    vin: r.vin || '',
+    device: r.device || '',
+    dtServer: r.dt_server,
+    offlineHours: Math.round((offlineSec / 3600) * 10) / 10,
+    displayName,
+  };
+}
+
 /**
- * Fetch active objects that have been offline longer than threshold
- * and have a usable phone in Transport model (`gs_objects.model`).
- * @returns {Promise<{objects: Array, stats: object}>}
+ * Fetch ALL active offline objects (with or without Transport model).
+ * @returns {Promise<{objects: Array, ready: Array, invalid: Array, noPhone: Array, stats: object}>}
  */
 async function getOfflineObjects(options = {}) {
   const settings = require('../settings');
@@ -39,8 +79,6 @@ async function getOfflineObjects(options = {}) {
        TIMESTAMPDIFF(SECOND, o.dt_server, UTC_TIMESTAMP()) AS offline_seconds
      FROM gs_objects o
      WHERE o.active = 'true'
-       AND o.model IS NOT NULL
-       AND TRIM(o.model) <> ''
        AND (
          o.dt_server IS NULL
          OR CAST(o.dt_server AS CHAR) = '0000-00-00 00:00:00'
@@ -50,46 +88,41 @@ async function getOfflineObjects(options = {}) {
     [seconds]
   );
 
-  const out = [];
-  let invalidPhones = 0;
+  const objects = [];
+  const ready = [];
+  const invalid = [];
+  const noPhone = [];
 
   for (const r of rows) {
-    const norm = normalizePhone(r.phone_raw);
-    if (!norm.ok) {
-      invalidPhones += 1;
-      continue;
-    }
-    const offlineSec =
-      r.offline_seconds != null
-        ? Number(r.offline_seconds)
-        : seconds + 1;
-    out.push({
-      imei: String(r.imei),
-      name: r.name || r.imei,
-      plate: r.plate_number || '',
-      phoneRaw: String(r.phone_raw).trim(),
-      phone: norm.phone,
-      vin: r.vin || '',
-      device: r.device || '',
-      dtServer: r.dt_server,
-      offlineHours: Math.round((offlineSec / 3600) * 10) / 10,
-      displayName: r.plate_number
-        ? `${r.name || r.imei} (${r.plate_number})`
-        : r.name || r.imei,
-    });
+    const obj = mapRow(r, seconds);
+    objects.push(obj);
+    if (obj.phoneStatus === 'ready') ready.push(obj);
+    else if (obj.phoneStatus === 'invalid_phone') invalid.push(obj);
+    else noPhone.push(obj);
   }
 
   logger.info(
-    { totalRows: rows.length, usable: out.length, invalidPhones, hours },
+    {
+      totalOffline: objects.length,
+      ready: ready.length,
+      invalid: invalid.length,
+      noPhone: noPhone.length,
+      hours,
+    },
     'gps offline objects fetched'
   );
 
   return {
-    objects: out,
+    objects,
+    ready,
+    invalid,
+    noPhone,
+    // Back-compat for callers that used .objects as SMS-ready only
     stats: {
-      offlineWithModelField: rows.length,
-      offlineSmsReady: out.length,
-      invalidPhones,
+      offlineAll: objects.length,
+      offlineSmsReady: ready.length,
+      invalidPhones: invalid.length,
+      noPhone: noPhone.length,
       hours,
     },
   };
@@ -127,12 +160,13 @@ async function getGpsInventoryCounts(options = {}) {
 }
 
 /**
- * Group offline objects by normalized customer phone.
+ * Group SMS-ready offline objects by normalized customer phone.
  * One customer with N offline objects => one group.
  */
 function groupByCustomer(objects) {
   const map = new Map();
   for (const obj of objects) {
+    if (!obj.phone) continue;
     let g = map.get(obj.phone);
     if (!g) {
       g = {

@@ -146,6 +146,27 @@ CREATE TABLE IF NOT EXISTS offline_sheet (
   INDEX idx_sheet_status (week_key, status, eligible)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
+-- Per-object snapshot from last sync (app DB only — portal never hits live gs for this list)
+CREATE TABLE IF NOT EXISTS offline_sync_objects (
+  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  week_key CHAR(10) NOT NULL,
+  imei VARCHAR(32) NOT NULL,
+  name VARCHAR(255) NULL,
+  plate VARCHAR(64) NULL,
+  phone_raw VARCHAR(80) NULL COMMENT 'Transport model field as stored in GPS',
+  phone VARCHAR(20) NULL COMMENT 'normalized when valid',
+  phone_status ENUM('ready','invalid_phone','no_phone') NOT NULL DEFAULT 'no_phone',
+  skip_reason VARCHAR(64) NULL,
+  dt_server DATETIME NULL,
+  offline_hours DECIMAL(10,1) NULL,
+  synced_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  UNIQUE KEY uq_sync_obj_week_imei (week_key, imei),
+  INDEX idx_sync_obj_status (week_key, phone_status),
+  INDEX idx_sync_obj_synced (synced_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
 CREATE TABLE IF NOT EXISTS audit_logs (
   id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
   level VARCHAR(16) NOT NULL DEFAULT 'info',

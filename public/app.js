@@ -81,7 +81,7 @@
     } else if (name === 'templates') {
       loadTemplates().catch(alert);
     } else if (name === 'campaign') {
-      refreshSheet().catch(alert);
+      refreshCampaign().catch(alert);
     } else {
       refreshDashboard().catch(alert);
     }
@@ -216,26 +216,141 @@
     return s;
   }
 
+  function esc(s) {
+    return String(s ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  let campaignTab = 'ready';
+  let objOffset = 0;
+  const OBJ_PAGE = 100;
+
+  function setCampaignTab(tab) {
+    campaignTab = tab || 'ready';
+    objOffset = 0;
+    document.querySelectorAll('#campaign-tabs .seg').forEach((b) => {
+      b.classList.toggle('active', b.dataset.tab === campaignTab);
+    });
+    const objPanel = document.getElementById('objects-panel');
+    const custPanel = document.getElementById('customers-panel');
+    if (campaignTab === 'customers') {
+      hide(objPanel);
+      show(custPanel);
+    } else {
+      show(objPanel);
+      hide(custPanel);
+    }
+  }
+
   async function refreshSheet() {
-    const data = await api('/api/campaign/sheet?limit=100');
+    const data = await api('/api/campaign/sheet?limit=200');
     const body = document.getElementById('sheet-body');
     body.innerHTML = '';
     if (!(data.rows || []).length) {
-      body.innerHTML = '<tr><td colspan="6" class="empty">No sheet rows yet. Sync from Dashboard.</td></tr>';
+      body.innerHTML =
+        '<tr><td colspan="6" class="empty">No customer sheet rows yet. Sync from Dashboard.</td></tr>';
       return;
     }
     for (const r of data.rows || []) {
       const tr = document.createElement('tr');
       tr.innerHTML = `
-        <td>${r.phone_masked || ''}</td>
-        <td>${(r.object_names || '').split('|').slice(0, 3).join(', ')}</td>
+        <td>${esc(r.phone_masked || '')}</td>
+        <td>${esc((r.object_names || '').split('|').slice(0, 3).join(', '))}</td>
         <td>${r.object_count}</td>
-        <td>${r.status}</td>
-        <td>${r.skip_reason || ''}</td>
-        <td>${r.oldest_offline_at || ''}</td>`;
+        <td>${esc(r.status)}</td>
+        <td>${esc(r.skip_reason || '')}</td>
+        <td>${esc(r.oldest_offline_at || '')}</td>`;
       body.appendChild(tr);
     }
   }
+
+  function statusBadge(status) {
+    if (status === 'ready') return '<span class="badge-soft ok">ready</span>';
+    if (status === 'invalid_phone') return '<span class="badge-soft bad">invalid phone</span>';
+    if (status === 'no_phone') return '<span class="badge-soft warn">no phone</span>';
+    return `<span class="badge-soft">${esc(status || '')}</span>`;
+  }
+
+  async function refreshObjects() {
+    const filter =
+      campaignTab === 'invalid'
+        ? 'invalid'
+        : campaignTab === 'all'
+          ? 'all'
+          : 'ready';
+    const data = await api(
+      `/api/campaign/objects?filter=${filter}&limit=${OBJ_PAGE}&offset=${objOffset}`
+    );
+    const body = document.getElementById('objects-body');
+    const meta = document.getElementById('campaign-tab-meta');
+    const by = data.byStatus || {};
+    meta.textContent =
+      `Ready ${by.ready || 0} · Invalid ${by.invalid_phone || 0} · No phone ${by.no_phone || 0}` +
+      ` · showing ${data.total || 0} in this tab (app DB snapshot)`;
+
+    body.innerHTML = '';
+    if (!(data.rows || []).length) {
+      body.innerHTML =
+        '<tr><td colspan="7" class="empty">No rows yet. Press Sync offline sheet first.</td></tr>';
+    } else {
+      for (const r of data.rows || []) {
+        const tr = document.createElement('tr');
+        tr.innerHTML = `
+          <td class="mono">${esc(r.imei || '')}</td>
+          <td>${esc(r.name || '')}${r.plate ? ` <span class="soft">(${esc(r.plate)})</span>` : ''}</td>
+          <td class="mono">${esc(r.phone_raw || '—')}</td>
+          <td>${esc(r.phone_masked || '—')}</td>
+          <td>${esc(r.dt_server || '—')}</td>
+          <td>${r.offline_hours != null ? r.offline_hours : '—'}</td>
+          <td>${statusBadge(r.phone_status)}${r.skip_reason && r.phone_status !== 'ready' ? ` <span class="soft">${esc(r.skip_reason)}</span>` : ''}</td>`;
+        body.appendChild(tr);
+      }
+    }
+
+    const label = document.getElementById('obj-page-label');
+    const from = data.total ? objOffset + 1 : 0;
+    const to = Math.min(objOffset + OBJ_PAGE, data.total || 0);
+    label.textContent = `${from}–${to} of ${data.total || 0}`;
+    document.getElementById('btn-obj-prev').disabled = objOffset <= 0;
+    document.getElementById('btn-obj-next').disabled = objOffset + OBJ_PAGE >= (data.total || 0);
+  }
+
+  async function refreshCampaign() {
+    if (campaignTab === 'customers') {
+      await refreshSheet();
+      document.getElementById('campaign-tab-meta').textContent =
+        'One row per customer phone — used when you Queue eligible.';
+    } else {
+      await refreshObjects();
+    }
+  }
+
+  document.getElementById('campaign-tabs').addEventListener('click', (e) => {
+    const btn = e.target.closest('.seg');
+    if (!btn) return;
+    setCampaignTab(btn.dataset.tab);
+    refreshCampaign().catch(alert);
+  });
+
+  document.getElementById('btn-obj-prev').onclick = () => {
+    objOffset = Math.max(0, objOffset - OBJ_PAGE);
+    refreshObjects().catch(alert);
+  };
+  document.getElementById('btn-obj-next').onclick = () => {
+    objOffset += OBJ_PAGE;
+    refreshObjects().catch(alert);
+  };
+
+  function openCampaign(tab) {
+    setCampaignTab(tab || 'ready');
+    showPage('campaign');
+  }
+
+  document.getElementById('goto-sms-ready').onclick = () => openCampaign('ready');
+  document.getElementById('goto-offline-all').onclick = () => openCampaign('all');
 
   async function refreshMessages() {
     const data = await api('/api/messages?limit=40');
@@ -379,14 +494,6 @@
     }
   }
 
-  function esc(s) {
-    return String(s ?? '')
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;');
-  }
-
   async function loadTemplates() {
     const data = await api('/api/templates');
     const box = document.getElementById('templates-list');
@@ -493,9 +600,15 @@
   };
   async function syncSheet() {
     const r = await api('/api/campaign/sync', { method: 'POST', body: '{}' });
-    alert(`Synced: ${r.customers} customers, +${r.inserted} new / ${r.updated} updated`);
+    alert(
+      `Synced: ${r.objects} SMS-ready · ${r.customers} customers · ` +
+        `+${r.inserted} new / ${r.updated} updated / ${r.unchanged || 0} unchanged` +
+        (r.invalidPhones ? ` · ${r.invalidPhones} invalid phones` : '')
+    );
     await refreshDashboard();
-    await refreshSheet().catch(() => {});
+    if (document.querySelector('.nav-item.active')?.dataset.page === 'campaign') {
+      await refreshCampaign().catch(() => {});
+    }
   }
 
   document.getElementById('btn-sync').onclick = () => syncSheet().catch((e) => alert(e.message));
