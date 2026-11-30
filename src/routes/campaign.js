@@ -170,7 +170,8 @@ router.get('/sheet', async (req, res, next) => {
     const limit = Math.min(parseInt(req.query.limit || '100', 10), 500);
     const offset = Math.max(parseInt(req.query.offset || '0', 10), 0);
     const status = req.query.status || undefined;
-    const data = await listSheet(wk, { limit, offset, status });
+    const q = String(req.query.q || '').trim();
+    const data = await listSheet(wk, { limit, offset, status, q });
     // Admin portal: return full phone numbers (not masked)
     data.rows = data.rows.map((r) => ({
       ...r,
@@ -193,7 +194,8 @@ router.get('/objects', async (req, res, next) => {
     const limit = Math.min(parseInt(req.query.limit || '200', 10), 1000);
     const offset = Math.max(parseInt(req.query.offset || '0', 10), 0);
     const filter = String(req.query.filter || 'ready');
-    const data = await listSyncObjects(wk, { limit, offset, filter });
+    const q = String(req.query.q || '').trim();
+    const data = await listSyncObjects(wk, { limit, offset, filter, q });
     // Admin portal: full phones + raw Transport model for correction
     data.rows = data.rows.map((r) => ({
       ...r,

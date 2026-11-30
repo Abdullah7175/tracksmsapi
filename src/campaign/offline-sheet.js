@@ -382,7 +382,14 @@ async function syncOfflineSheet(options = {}) {
   };
 }
 
-async function listSyncObjects(week = weekKey(), { limit = 100, offset = 0, filter = 'ready' } = {}) {
+function searchDigits(q) {
+  return String(q || '').replace(/\D/g, '');
+}
+
+async function listSyncObjects(
+  week = weekKey(),
+  { limit = 100, offset = 0, filter = 'ready', q = '' } = {}
+) {
   await ensureOfflineSyncObjectsTable();
   const params = [week];
   let where = 'week_key = ?';
@@ -395,7 +402,22 @@ async function listSyncObjects(week = weekKey(), { limit = 100, offset = 0, filt
   } else if (filter === 'skipped') {
     where += " AND phone_status IN ('invalid_phone','no_phone')";
   }
-  // filter === 'all' => no extra clause
+
+  const term = String(q || '').trim();
+  if (term) {
+    const like = `%${term}%`;
+    const digits = searchDigits(term);
+    where += ` AND (
+      imei LIKE ? OR name LIKE ? OR plate LIKE ? OR phone_raw LIKE ? OR phone LIKE ?
+      OR skip_reason LIKE ?
+      ${digits ? 'OR phone_raw LIKE ? OR phone LIKE ? OR REPLACE(phone_raw,\'-\',\'\') LIKE ?' : ''}
+    )`;
+    params.push(like, like, like, like, like, like);
+    if (digits) {
+      const dLike = `%${digits}%`;
+      params.push(dLike, dLike, dLike);
+    }
+  }
 
   const [[{ total }]] = await queryApp(
     `SELECT COUNT(*) AS total FROM offline_sync_objects WHERE ${where}`,
@@ -415,7 +437,7 @@ async function listSyncObjects(week = weekKey(), { limit = 100, offset = 0, filt
   const byStatus = { ready: 0, invalid_phone: 0, no_phone: 0 };
   for (const r of counts) byStatus[r.phone_status] = r.c;
 
-  return { weekKey: week, filter, total, rows, byStatus };
+  return { weekKey: week, filter, q: term || null, total, rows, byStatus };
 }
 
 /**
@@ -670,21 +692,38 @@ async function manualSendToCustomer(options = {}) {
   };
 }
 
-async function listSheet(week = weekKey(), { limit = 100, offset = 0, status } = {}) {
+async function listSheet(week = weekKey(), { limit = 100, offset = 0, status, q = '' } = {}) {
   const params = [week];
-  let sql = 'SELECT * FROM offline_sheet WHERE week_key = ?';
+  let where = 'week_key = ?';
   if (status) {
-    sql += ' AND status = ?';
+    where += ' AND status = ?';
     params.push(status);
   }
-  sql += ' ORDER BY oldest_offline_at ASC LIMIT ? OFFSET ?';
-  params.push(limit, offset);
-  const [rows] = await queryApp(sql, params);
+  const term = String(q || '').trim();
+  if (term) {
+    const like = `%${term}%`;
+    const digits = searchDigits(term);
+    where += ` AND (
+      phone LIKE ? OR phone_raw LIKE ? OR object_names LIKE ? OR object_imeis LIKE ?
+      OR skip_reason LIKE ? OR status LIKE ?
+      ${digits ? 'OR phone LIKE ? OR phone_raw LIKE ? OR object_imeis LIKE ?' : ''}
+    )`;
+    params.push(like, like, like, like, like, like);
+    if (digits) {
+      const dLike = `%${digits}%`;
+      params.push(dLike, dLike, dLike);
+    }
+  }
   const [[{ total }]] = await queryApp(
-    `SELECT COUNT(*) AS total FROM offline_sheet WHERE week_key = ?${status ? ' AND status = ?' : ''}`,
-    status ? [week, status] : [week]
+    `SELECT COUNT(*) AS total FROM offline_sheet WHERE ${where}`,
+    params
   );
-  return { weekKey: week, total, rows };
+  const [rows] = await queryApp(
+    `SELECT * FROM offline_sheet WHERE ${where}
+     ORDER BY oldest_offline_at ASC LIMIT ? OFFSET ?`,
+    [...params, limit, offset]
+  );
+  return { weekKey: week, q: term || null, total, rows };
 }
 
 module.exports = {

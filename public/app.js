@@ -275,13 +275,13 @@
   }
 
   async function refreshSheet() {
-    const data = await api('/api/campaign/sheet?limit=500');
-    const body = document.getElementById('sheet-body');
-    const q = (document.getElementById('campaign-search').value || '').trim().toLowerCase();
-    body.innerHTML = '';
-    const rows = (data.rows || []).filter((r) =>
-      matchesSearch([r.phone, r.object_names, r.status, r.skip_reason], q)
+    const q = (document.getElementById('campaign-search').value || '').trim();
+    const data = await api(
+      `/api/campaign/sheet?limit=200&offset=0&q=${encodeURIComponent(q)}`
     );
+    const body = document.getElementById('sheet-body');
+    body.innerHTML = '';
+    const rows = data.rows || [];
     if (!rows.length) {
       body.innerHTML =
         '<tr><td colspan="7" class="empty">No customer rows. Sync first, or clear search.</td></tr>';
@@ -304,8 +304,9 @@
         </div></td>`;
       body.appendChild(tr);
     }
-    document.getElementById('campaign-tab-meta').textContent =
-      `${rows.length} customers shown · one WhatsApp per phone when you Queue eligible`;
+    document.getElementById('campaign-tab-meta').textContent = q
+      ? `${data.total || 0} customers match “${q}”`
+      : `${data.total || rows.length} customers · one WhatsApp per phone when you Queue eligible`;
   }
 
   function statusBadge(status) {
@@ -322,31 +323,26 @@
         : campaignTab === 'all'
           ? 'all'
           : 'ready';
+    const q = (document.getElementById('campaign-search').value || '').trim();
     const data = await api(
-      `/api/campaign/objects?filter=${filter}&limit=${OBJ_PAGE}&offset=${objOffset}`
+      `/api/campaign/objects?filter=${filter}&limit=${OBJ_PAGE}&offset=${objOffset}&q=${encodeURIComponent(q)}`
     );
     const body = document.getElementById('objects-body');
     const meta = document.getElementById('campaign-tab-meta');
     const by = data.byStatus || {};
-    const q = (document.getElementById('campaign-search').value || '').trim().toLowerCase();
     meta.textContent =
       `Ready ${by.ready || 0} · Invalid ${by.invalid_phone || 0} · No phone ${by.no_phone || 0}` +
-      ` · ${data.total || 0} in this tab`;
+      (q ? ` · ${data.total || 0} match “${q}”` : ` · ${data.total || 0} in this tab`);
 
-    let rows = data.rows || [];
-    if (q) {
-      rows = rows.filter((r) =>
-        matchesSearch([r.imei, r.name, r.plate, r.phone_raw, r.phone], q)
-      );
-    }
+    const rows = data.rows || [];
 
     body.innerHTML = '';
-    if (!(data.rows || []).length) {
+    if (!rows.length && !q) {
       body.innerHTML =
         '<tr><td colspan="8" class="empty">Object list empty. Press <strong>Sync now</strong> to load IMEI rows into TrackSMS DB.</td></tr>';
     } else if (!rows.length) {
       body.innerHTML =
-        '<tr><td colspan="8" class="empty">No matches for this search on this page.</td></tr>';
+        '<tr><td colspan="8" class="empty">No matches in full list for this search.</td></tr>';
     } else {
       for (const r of rows) {
         const phone = r.phone || '';
@@ -387,7 +383,10 @@
 
   document.getElementById('campaign-search').addEventListener('input', () => {
     clearTimeout(campaignSearchTimer);
-    campaignSearchTimer = setTimeout(() => refreshCampaign().catch(() => {}), 250);
+    campaignSearchTimer = setTimeout(() => {
+      objOffset = 0;
+      refreshCampaign().catch(() => {});
+    }, 300);
   });
 
   document.getElementById('page-campaign').addEventListener('click', (e) => {
