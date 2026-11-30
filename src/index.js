@@ -103,6 +103,13 @@ async function bootstrap() {
   fs.mkdirSync(path.join(__dirname, '..', 'backups'), { recursive: true });
 
   await settings.load();
+  // Remove auto opt-out footer (was appending "Reply STOP to opt out.")
+  try {
+    const foot = String(settings.get('opt_out_footer') || '').trim();
+    if (!foot || /reply\s+stop\s+to\s+opt\s+out/i.test(foot)) {
+      await settings.setMany({ opt_out_footer: '' });
+    }
+  } catch (_) {}
   await ensureDefaultTemplates();
 
   // Restore saved WhatsApp sessions (QR only in portal — not terminal)

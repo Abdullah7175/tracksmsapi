@@ -83,7 +83,7 @@ const config = {
   batchPauseMaxSec: envInt('BATCH_PAUSE_MAX_SEC', 480),
   typingMinSec: envInt('TYPING_MIN_SEC', 2),
   typingMaxSec: envInt('TYPING_MAX_SEC', 5),
-  optOutFooter: process.env.OPT_OUT_FOOTER || 'Reply STOP to opt out.',
+  optOutFooter: process.env.OPT_OUT_FOOTER || '',
   circuitBreakerFailures: envInt('CIRCUIT_BREAKER_FAILURES', 5),
 
   // Default: 08:00, 18:00, 00:00 Asia/Karachi — not continuous
