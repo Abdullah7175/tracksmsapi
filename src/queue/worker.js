@@ -153,6 +153,7 @@ async function processOne(msg) {
 }
 
 async function processClaimed(msg, phoneMasked, simulate) {
+  const rt = settings.runtime();
   if (await isOptedOut(msg.phone)) {
     await queryApp(
       `UPDATE messages SET status = 'skipped', error_reason = 'opted_out' WHERE id = ?`,
