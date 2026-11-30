@@ -50,10 +50,11 @@ router.get('/sheet', async (req, res, next) => {
     const offset = Math.max(parseInt(req.query.offset || '0', 10), 0);
     const status = req.query.status || undefined;
     const data = await listSheet(wk, { limit, offset, status });
+    // Admin portal: return full phone numbers (not masked)
     data.rows = data.rows.map((r) => ({
       ...r,
+      phone: r.phone,
       phone_masked: maskPhone(r.phone),
-      phone: undefined,
     }));
     res.json(data);
   } catch (err) {
@@ -72,14 +73,17 @@ router.get('/objects', async (req, res, next) => {
     const offset = Math.max(parseInt(req.query.offset || '0', 10), 0);
     const filter = String(req.query.filter || 'ready');
     const data = await listSyncObjects(wk, { limit, offset, filter });
+    // Admin portal: full phones + raw Transport model for correction
     data.rows = data.rows.map((r) => ({
       ...r,
+      phone: r.phone || null,
       phone_masked: r.phone ? maskPhone(r.phone) : null,
-      // Keep phone_raw visible so invalid Transport model values can be corrected in GPS
-      phone: undefined,
     }));
     data.source = 'app_db_snapshot';
-    data.hint = 'From last Sync — not live gs. Fix Transport model in GPS, then Sync again.';
+    data.hint =
+      data.total === 0
+        ? 'Object snapshot empty — press Sync now to load IMEI rows into app DB.'
+        : 'From last Sync — not live gs. Fix Transport model in GPS, then Sync again.';
     res.json(data);
   } catch (err) {
     next(err);

@@ -78,14 +78,17 @@ async function ensureOfflineSyncObjectsTable() {
  */
 async function persistObjectSnapshot(week, objects) {
   await ensureOfflineSyncObjectsTable();
-  const syncAt = new Date();
-  const chunkSize = 80;
+  // Replace this week's snapshot atomically (avoids timezone delete bugs wiping rows)
+  await queryApp('DELETE FROM offline_sync_objects WHERE week_key = ?', [week]);
 
+  const chunkSize = 80;
   for (let i = 0; i < objects.length; i += chunkSize) {
     const chunk = objects.slice(i, i + chunkSize);
-    const placeholders = chunk.map(() => '(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').join(',');
+    const placeholders = chunk.map(() => '(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW())').join(',');
     const params = [];
     for (const obj of chunk) {
+      let dt = obj.dtServer;
+      if (dt && String(dt).startsWith('0000-00-00')) dt = null;
       params.push(
         week,
         obj.imei,
@@ -95,35 +98,18 @@ async function persistObjectSnapshot(week, objects) {
         obj.phone || null,
         obj.phoneStatus,
         obj.skipReason,
-        obj.dtServer,
-        obj.offlineHours,
-        syncAt
+        dt,
+        obj.offlineHours
       );
     }
     await queryApp(
       `INSERT INTO offline_sync_objects
         (week_key, imei, name, plate, phone_raw, phone, phone_status, skip_reason,
          dt_server, offline_hours, synced_at)
-       VALUES ${placeholders}
-       ON DUPLICATE KEY UPDATE
-         name = VALUES(name),
-         plate = VALUES(plate),
-         phone_raw = VALUES(phone_raw),
-         phone = VALUES(phone),
-         phone_status = VALUES(phone_status),
-         skip_reason = VALUES(skip_reason),
-         dt_server = VALUES(dt_server),
-         offline_hours = VALUES(offline_hours),
-         synced_at = VALUES(synced_at)`,
+       VALUES ${placeholders}`,
       params
     );
   }
-
-  // Drop objects that are no longer offline this week (came back online / inactive)
-  await queryApp(
-    'DELETE FROM offline_sync_objects WHERE week_key = ? AND synced_at < ?',
-    [week, syncAt]
-  );
 }
 
 function sheetRowUnchanged(existing, next) {

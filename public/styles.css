@@ -422,6 +422,54 @@ td { font-family: var(--mono); font-size: 0.78rem; color: var(--ink-soft); }
 .wa-card .btns { display: flex; flex-wrap: wrap; gap: 0.4rem; }
 .wa-card .btns .btn { padding: 0.45rem 0.7rem; font-size: 0.8rem; }
 
+.list-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem 1rem;
+  margin-bottom: 0.75rem;
+}
+.list-toolbar input[type="search"] {
+  flex: 1 1 220px;
+  max-width: 360px;
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+  padding: 0.55rem 0.75rem;
+  font: inherit;
+  background: #fff;
+}
+.data-table td .row-acts {
+  display: flex;
+  gap: 0.35rem;
+  justify-content: flex-end;
+}
+.data-table .btn-mini {
+  padding: 0.3rem 0.55rem;
+  font-size: 0.75rem;
+  border-radius: 8px;
+}
+.tpl-mode {
+  margin: 0 0 0.35rem;
+  padding: 0.65rem 0.85rem;
+  border-radius: 10px;
+  background: var(--accent-soft);
+  color: var(--accent-hover);
+  font-size: 0.86rem;
+  font-weight: 500;
+}
+.tpl-mode.warn {
+  background: var(--warn-soft);
+  color: var(--warn);
+}
+.tpl-card.is-only-active {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+.tpl-meta {
+  font-size: 0.78rem;
+  color: var(--muted);
+}
+
 .seg-tabs {
   display: flex;
   flex-wrap: wrap;

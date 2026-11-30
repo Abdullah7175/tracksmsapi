@@ -135,7 +135,8 @@ router.get('/', async (req, res, next) => {
       total,
       limit,
       offset,
-      rows: rows.map((r) => ({ ...r, phone: maskPhone(r.phone) })),
+      // Admin portal: full phone numbers
+      rows: rows.map((r) => ({ ...r, phone_masked: maskPhone(r.phone) })),
     });
   } catch (err) {
     next(err);
@@ -149,8 +150,6 @@ router.get('/:id', async (req, res, next) => {
     if (!rows.length) return res.status(404).json({ error: 'not_found' });
     const row = rows[0];
     row.phone_masked = maskPhone(row.phone);
-    delete row.phone;
-    // Do not expose full text in list-style; allow detail but truncated for safety in logs only
     res.json(row);
   } catch (err) {
     next(err);

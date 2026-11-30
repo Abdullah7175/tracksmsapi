@@ -20,9 +20,11 @@ function mapRow(r, seconds) {
   const offlineSec =
     r.offline_seconds != null ? Number(r.offline_seconds) : seconds + 1;
   const phoneRaw = r.phone_raw != null ? String(r.phone_raw).trim() : '';
-  const displayName = r.plate_number
-    ? `${r.name || r.imei} (${r.plate_number})`
-    : r.name || String(r.imei);
+  const baseName = r.name || String(r.imei);
+  const plate = r.plate_number || '';
+  // Avoid "Name (PLATE) (PLATE)" when GPS name already includes the plate
+  const displayName =
+    plate && !String(baseName).includes(plate) ? `${baseName} (${plate})` : baseName;
 
   let phoneStatus = 'no_phone';
   let phone = null;

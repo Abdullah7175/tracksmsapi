@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Sora:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/styles.css?v=6" />
+  <link rel="stylesheet" href="/styles.css?v=7" />
 </head>
 <body>
   <!-- LOGIN (only view until authenticated) -->
@@ -218,13 +218,12 @@
               <div>
                 <h3>Offline lists <span id="week-label" class="soft"></span></h3>
                 <p class="hint">
-                  Data is from last Sync (app DB). Fix invalid Transport model values in GPS, then Sync again.
-                  Customers already queued/sent this week are not messaged again.
+                  Synced copy in TrackSMS DB (not live GPS). Fix bad numbers in GPS → Transport model, then Sync.
+                  Already queued/sent customers this week will not get another SMS.
                 </p>
               </div>
               <div class="inline-form">
                 <button type="button" id="btn-sync-campaign" class="btn btn-secondary">Sync now</button>
-                <button type="button" id="btn-preview" class="btn btn-ghost">Sheet preview</button>
               </div>
             </header>
 
@@ -234,20 +233,24 @@
               <button type="button" class="seg" data-tab="all">All offline</button>
               <button type="button" class="seg" data-tab="customers">Customers (SMS)</button>
             </div>
-            <p id="campaign-tab-meta" class="hint"></p>
-            <pre id="preview-box" class="code view-hidden"></pre>
+
+            <div class="list-toolbar">
+              <input id="campaign-search" type="search" placeholder="Search IMEI, name, phone…" />
+              <p id="campaign-tab-meta" class="hint"></p>
+            </div>
 
             <div id="objects-panel" class="table-wrap">
-              <table>
+              <table class="data-table">
                 <thead>
                   <tr>
                     <th>IMEI</th>
-                    <th>Object name</th>
+                    <th>Object</th>
                     <th>Transport model</th>
                     <th>Phone</th>
                     <th>Offline since</th>
                     <th>Hours</th>
                     <th>Status</th>
+                    <th></th>
                   </tr>
                 </thead>
                 <tbody id="objects-body"></tbody>
@@ -260,15 +263,16 @@
             </div>
 
             <div id="customers-panel" class="table-wrap view-hidden">
-              <table>
+              <table class="data-table">
                 <thead>
                   <tr>
                     <th>Phone</th>
                     <th>Objects</th>
                     <th>Count</th>
                     <th>Status</th>
-                    <th>Skip</th>
+                    <th>Skip reason</th>
                     <th>Oldest offline</th>
+                    <th></th>
                   </tr>
                 </thead>
                 <tbody id="sheet-body"></tbody>
@@ -285,8 +289,9 @@
                 <h3>Message templates</h3>
                 <p class="hint">
                   Variables: <code>{{objects}}</code>, <code>{{since}}</code>, <code>{{name}}</code>, <code>{{count}}</code>.
-                  Active templates are rotated randomly. Opt-out footer is added automatically.
+                  Opt-out footer is added automatically.
                 </p>
+                <p id="tpl-mode-hint" class="hint"></p>
               </div>
               <button type="button" id="btn-tpl-refresh" class="btn btn-ghost">Refresh</button>
             </header>
@@ -312,6 +317,6 @@
     </div>
   </div>
 
-  <script src="/app.js?v=6"></script>
+  <script src="/app.js?v=7"></script>
 </body>
 </html>

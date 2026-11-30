@@ -227,6 +227,7 @@
   let campaignTab = 'ready';
   let objOffset = 0;
   const OBJ_PAGE = 100;
+  let campaignSearchTimer = null;
 
   function setCampaignTab(tab) {
     campaignTab = tab || 'ready';
@@ -245,26 +246,63 @@
     }
   }
 
+  function copyText(text) {
+    const v = String(text || '');
+    if (!v) return;
+    if (navigator.clipboard?.writeText) {
+      navigator.clipboard.writeText(v).catch(() => {});
+    } else {
+      const ta = document.createElement('textarea');
+      ta.value = v;
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand('copy');
+      ta.remove();
+    }
+  }
+
+  function sheetStatusBadge(status) {
+    if (status === 'open') return '<span class="badge-soft ok">open</span>';
+    if (status === 'queued') return '<span class="badge-soft warn">queued</span>';
+    if (status === 'sent') return '<span class="badge-soft ok">sent</span>';
+    if (status === 'blocked') return '<span class="badge-soft bad">blocked</span>';
+    return `<span class="badge-soft">${esc(status || '')}</span>`;
+  }
+
+  function matchesSearch(parts, q) {
+    if (!q) return true;
+    return parts.some((p) => String(p || '').toLowerCase().includes(q));
+  }
+
   async function refreshSheet() {
-    const data = await api('/api/campaign/sheet?limit=200');
+    const data = await api('/api/campaign/sheet?limit=500');
     const body = document.getElementById('sheet-body');
+    const q = (document.getElementById('campaign-search').value || '').trim().toLowerCase();
     body.innerHTML = '';
-    if (!(data.rows || []).length) {
+    const rows = (data.rows || []).filter((r) =>
+      matchesSearch([r.phone, r.object_names, r.status, r.skip_reason], q)
+    );
+    if (!rows.length) {
       body.innerHTML =
-        '<tr><td colspan="6" class="empty">No customer sheet rows yet. Sync from Dashboard.</td></tr>';
+        '<tr><td colspan="7" class="empty">No customer rows. Sync first, or clear search.</td></tr>';
       return;
     }
-    for (const r of data.rows || []) {
+    for (const r of rows) {
+      const phone = r.phone || r.phone_masked || '';
+      const names = (r.object_names || '').split('|').filter(Boolean);
       const tr = document.createElement('tr');
       tr.innerHTML = `
-        <td>${esc(r.phone_masked || '')}</td>
-        <td>${esc((r.object_names || '').split('|').slice(0, 3).join(', '))}</td>
+        <td class="mono">${esc(phone)}</td>
+        <td title="${esc(names.join(', '))}">${esc(names.slice(0, 3).join(', '))}${names.length > 3 ? ` +${names.length - 3}` : ''}</td>
         <td>${r.object_count}</td>
-        <td>${esc(r.status)}</td>
-        <td>${esc(r.skip_reason || '')}</td>
-        <td>${esc(r.oldest_offline_at || '')}</td>`;
+        <td>${sheetStatusBadge(r.status)}</td>
+        <td>${esc(r.skip_reason || '—')}</td>
+        <td>${esc(r.oldest_offline_at || '—')}</td>
+        <td><div class="row-acts"><button type="button" class="btn btn-ghost btn-mini" data-copy="${esc(phone)}">Copy</button></div></td>`;
       body.appendChild(tr);
     }
+    document.getElementById('campaign-tab-meta').textContent =
+      `${rows.length} customers shown · one WhatsApp per phone when you Queue eligible`;
   }
 
   function statusBadge(status) {
@@ -287,25 +325,39 @@
     const body = document.getElementById('objects-body');
     const meta = document.getElementById('campaign-tab-meta');
     const by = data.byStatus || {};
+    const q = (document.getElementById('campaign-search').value || '').trim().toLowerCase();
     meta.textContent =
       `Ready ${by.ready || 0} · Invalid ${by.invalid_phone || 0} · No phone ${by.no_phone || 0}` +
-      ` · showing ${data.total || 0} in this tab (app DB snapshot)`;
+      ` · ${data.total || 0} in this tab`;
+
+    let rows = data.rows || [];
+    if (q) {
+      rows = rows.filter((r) =>
+        matchesSearch([r.imei, r.name, r.plate, r.phone_raw, r.phone], q)
+      );
+    }
 
     body.innerHTML = '';
     if (!(data.rows || []).length) {
       body.innerHTML =
-        '<tr><td colspan="7" class="empty">No rows yet. Press Sync offline sheet first.</td></tr>';
+        '<tr><td colspan="8" class="empty">Object list empty. Press <strong>Sync now</strong> to load IMEI rows into TrackSMS DB.</td></tr>';
+    } else if (!rows.length) {
+      body.innerHTML =
+        '<tr><td colspan="8" class="empty">No matches for this search on this page.</td></tr>';
     } else {
-      for (const r of data.rows || []) {
+      for (const r of rows) {
+        const phone = r.phone || '';
+        const copyVal = phone || r.phone_raw || r.imei || '';
         const tr = document.createElement('tr');
         tr.innerHTML = `
           <td class="mono">${esc(r.imei || '')}</td>
-          <td>${esc(r.name || '')}${r.plate ? ` <span class="soft">(${esc(r.plate)})</span>` : ''}</td>
+          <td>${esc(r.name || '')}${r.plate && !(r.name || '').includes(r.plate) ? ` <span class="soft">(${esc(r.plate)})</span>` : ''}</td>
           <td class="mono">${esc(r.phone_raw || '—')}</td>
-          <td>${esc(r.phone_masked || '—')}</td>
+          <td class="mono">${esc(phone || '—')}</td>
           <td>${esc(r.dt_server || '—')}</td>
           <td>${r.offline_hours != null ? r.offline_hours : '—'}</td>
-          <td>${statusBadge(r.phone_status)}${r.skip_reason && r.phone_status !== 'ready' ? ` <span class="soft">${esc(r.skip_reason)}</span>` : ''}</td>`;
+          <td>${statusBadge(r.phone_status)}${r.skip_reason && r.phone_status !== 'ready' ? `<div class="soft">${esc(r.skip_reason)}</div>` : ''}</td>
+          <td><div class="row-acts"><button type="button" class="btn btn-ghost btn-mini" data-copy="${esc(copyVal)}">Copy</button></div></td>`;
         body.appendChild(tr);
       }
     }
@@ -319,13 +371,8 @@
   }
 
   async function refreshCampaign() {
-    if (campaignTab === 'customers') {
-      await refreshSheet();
-      document.getElementById('campaign-tab-meta').textContent =
-        'One row per customer phone — used when you Queue eligible.';
-    } else {
-      await refreshObjects();
-    }
+    if (campaignTab === 'customers') await refreshSheet();
+    else await refreshObjects();
   }
 
   document.getElementById('campaign-tabs').addEventListener('click', (e) => {
@@ -333,6 +380,21 @@
     if (!btn) return;
     setCampaignTab(btn.dataset.tab);
     refreshCampaign().catch(alert);
+  });
+
+  document.getElementById('campaign-search').addEventListener('input', () => {
+    clearTimeout(campaignSearchTimer);
+    campaignSearchTimer = setTimeout(() => refreshCampaign().catch(() => {}), 250);
+  });
+
+  document.getElementById('page-campaign').addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-copy]');
+    if (!btn) return;
+    copyText(btn.getAttribute('data-copy'));
+    btn.textContent = 'Copied';
+    setTimeout(() => {
+      btn.textContent = 'Copy';
+    }, 900);
   });
 
   document.getElementById('btn-obj-prev').onclick = () => {
@@ -497,28 +559,42 @@
   async function loadTemplates() {
     const data = await api('/api/templates');
     const box = document.getElementById('templates-list');
+    const modeHint = document.getElementById('tpl-mode-hint');
     const rows = data.templates || [];
+    if (modeHint) {
+      modeHint.className = 'tpl-mode' + (data.mode === 'rotate' ? ' warn' : '');
+      modeHint.textContent = data.hint || '';
+    }
     if (!rows.length) {
       box.innerHTML = '<p class="empty">No templates yet.</p>';
       return;
     }
+    const activeIds = rows.filter((t) => t.active).map((t) => t.id);
     box.innerHTML = rows
-      .map(
-        (t) => `
-      <article class="tpl-card" data-id="${t.id}">
+      .map((t) => {
+        const only = t.active && activeIds.length === 1;
+        const used =
+          t.usedCount > 0
+            ? `Used ${t.usedCount}× · last ${t.lastUsedAt || '—'}`
+            : 'Not used in queue yet';
+        return `
+      <article class="tpl-card${only ? ' is-only-active' : ''}" data-id="${t.id}">
         <div class="tpl-head">
           <input class="tpl-name" data-field="name" value="${esc(t.name)}" />
           <label class="tpl-active"><input type="checkbox" data-field="active" ${t.active ? 'checked' : ''}/> Active</label>
           <label class="tpl-weight">Weight <input type="number" min="1" max="100" data-field="weight" value="${Number(t.weight) || 1}"/></label>
+          ${only ? '<span class="badge-soft ok">only active</span>' : ''}
         </div>
+        <p class="tpl-meta">${esc(used)}</p>
         <textarea data-field="body" rows="4">${esc(t.body)}</textarea>
         <pre class="tpl-preview" data-preview>Preview…</pre>
         <div class="btns">
           <button type="button" class="btn btn-ghost" data-act="preview">Preview</button>
           <button type="button" class="btn btn-primary" data-act="save">Save</button>
+          <button type="button" class="btn btn-secondary" data-act="exclusive">Use only this</button>
         </div>
-      </article>`
-      )
+      </article>`;
+      })
       .join('');
 
     for (const card of box.querySelectorAll('.tpl-card')) {
@@ -550,6 +626,16 @@
       await previewCard(card);
       return;
     }
+    if (btn.dataset.act === 'exclusive') {
+      if (!confirm('Make this the only active template? Others will be turned off.')) return;
+      try {
+        await api(`/api/templates/${id}/exclusive`, { method: 'POST', body: '{}' });
+        await loadTemplates();
+      } catch (err) {
+        alert(err.message);
+      }
+      return;
+    }
     if (btn.dataset.act === 'save') {
       try {
         await api(`/api/templates/${id}`, {
@@ -561,8 +647,7 @@
             weight: Number(card.querySelector('[data-field="weight"]').value) || 1,
           }),
         });
-        alert('Template saved.');
-        await previewCard(card);
+        await loadTemplates();
       } catch (err) {
         alert(err.message);
       }
@@ -661,18 +746,6 @@
       show(out);
     }
   });
-  document.getElementById('btn-preview').onclick = async () => {
-    const box = document.getElementById('preview-box');
-    box.textContent = 'Loading…';
-    show(box);
-    try {
-      const data = await api('/api/campaign/preview');
-      box.textContent = JSON.stringify(data, null, 2);
-    } catch (e) {
-      box.textContent = e.message;
-    }
-  };
-
   // Boot: never show both views
   hide(appView);
   if (token()) {
