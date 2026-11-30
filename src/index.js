@@ -110,6 +110,10 @@ async function bootstrap() {
       await settings.setMany({ opt_out_footer: '' });
     }
   } catch (_) {}
+  try {
+    const { ensureDailyCountersSchema } = require('./queue/limits');
+    await ensureDailyCountersSchema();
+  } catch (_) {}
   await ensureDefaultTemplates();
 
   // Restore saved WhatsApp sessions (QR only in portal — not terminal)

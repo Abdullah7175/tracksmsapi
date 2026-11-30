@@ -93,7 +93,7 @@ async function reclaimStuckSending() {
        error_reason = 'reclaimed_stuck_sending',
        attempts = GREATEST(0, attempts - 1)
      WHERE status = 'sending'
-       AND updated_at < DATE_SUB(NOW(), INTERVAL 5 MINUTE)`
+       AND updated_at < DATE_SUB(NOW(), INTERVAL 2 MINUTE)`
   );
   if (r.affectedRows) {
     logger.warn({ count: r.affectedRows }, 'reclaimed stuck sending messages');
@@ -139,6 +139,20 @@ async function processOne(msg) {
   );
   if (claim.affectedRows !== 1) return;
 
+  try {
+    await processClaimed(msg, phoneMasked, simulate);
+  } catch (err) {
+    // Never leave row stuck in sending after unexpected errors (e.g. day_key overflow)
+    await queryApp(
+      `UPDATE messages SET status = 'pending', attempts = GREATEST(0, attempts - 1),
+         error_reason = ? WHERE id = ? AND status = 'sending'`,
+      [String(err.message || 'worker_error').slice(0, 200), msg.id]
+    );
+    throw err;
+  }
+}
+
+async function processClaimed(msg, phoneMasked, simulate) {
   if (await isOptedOut(msg.phone)) {
     await queryApp(
       `UPDATE messages SET status = 'skipped', error_reason = 'opted_out' WHERE id = ?`,

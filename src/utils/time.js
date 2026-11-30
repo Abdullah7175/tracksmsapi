@@ -5,12 +5,24 @@ const settings = require('../settings');
 
 /** Calendar day key YYYY-MM-DD in Asia/Karachi (or configured TZ). */
 function dayKey(date = new Date(), timeZone = config.tz) {
-  return new Intl.DateTimeFormat('en-CA', {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(date);
+  const y = parts.find((p) => p.type === 'year')?.value;
+  const m = parts.find((p) => p.type === 'month')?.value;
+  const d = parts.find((p) => p.type === 'day')?.value;
+  if (y && m && d) return `${y}-${m}-${d}`;
+  const raw = new Intl.DateTimeFormat('en-CA', {
     timeZone,
     year: 'numeric',
     month: '2-digit',
     day: '2-digit',
   }).format(date);
+  const m2 = String(raw).match(/(\d{4})\D+(\d{2})\D+(\d{2})/);
+  return m2 ? `${m2[1]}-${m2[2]}-${m2[3]}` : raw.slice(0, 10);
 }
 
 /** Hour 0-23 in configured TZ. */

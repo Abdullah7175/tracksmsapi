@@ -2,8 +2,27 @@
 
 const { queryApp, withAppTransaction } = require('../db');
 const { dayKey, daysBetweenKeys } = require('../utils/time');
+const logger = require('../utils/logger');
+
+let countersSchemaReady = false;
+
+/** Per-WA keys are like 2026-11-30#wa#1 — CHAR(10) was too short and blocked all LIVE sends. */
+async function ensureDailyCountersSchema() {
+  if (countersSchemaReady) return;
+  try {
+    await queryApp(
+      `ALTER TABLE daily_counters
+       MODIFY COLUMN day_key VARCHAR(32) NOT NULL
+       COMMENT 'YYYY-MM-DD or YYYY-MM-DD#wa#<id>'`
+    );
+  } catch (err) {
+    logger.warn({ err: err.message }, 'daily_counters day_key alter skipped');
+  }
+  countersSchemaReady = true;
+}
 
 async function ensureWarmupRow() {
+  await ensureDailyCountersSchema();
   await queryApp('INSERT IGNORE INTO warmup_state (id, first_send_day) VALUES (1, NULL)');
 }
 
@@ -61,6 +80,7 @@ async function getTodayCount(key) {
  * @param {number|null} waAccountId
  */
 async function reserveSendSlot(waAccountId = null) {
+  await ensureDailyCountersSchema();
   const today = dayKey();
   const key = counterKey(today, waAccountId);
   const { limit, warmupDay } = await getEffectiveDailyLimit(today);
@@ -176,6 +196,7 @@ async function getQuotaStatus() {
 }
 
 module.exports = {
+  ensureDailyCountersSchema,
   getWarmupDayNumber,
   limitForWarmupDay,
   getEffectiveDailyLimit,
