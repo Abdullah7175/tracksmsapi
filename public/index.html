@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Sora:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/styles.css?v=12" />
+  <link rel="stylesheet" href="/styles.css?v=13" />
 </head>
 <body>
   <!-- LOGIN (only view until authenticated) -->
@@ -348,11 +348,30 @@
             <p id="settings-msg" class="hint view-hidden"></p>
             <div id="settings-form" class="settings-grid"></div>
           </section>
+
+          <section class="block danger-zone">
+            <header class="block-head">
+              <div>
+                <h3>Flash synced data</h3>
+                <p class="hint">
+                  Deletes this week’s GPS sync copy (SMS-ready / offline lists) and unfinished queue
+                  (pending / failed / cancelled). Keeps sent SMS logs, who was messaged, opt-outs,
+                  settings, templates, and WhatsApp session.
+                </p>
+              </div>
+            </header>
+            <p id="flash-msg" class="hint view-hidden"></p>
+            <div class="btns">
+              <button type="button" id="btn-flash-synced" class="btn btn-danger">
+                Flash synced data…
+              </button>
+            </div>
+          </section>
         </section>
       </div>
     </div>
   </div>
 
-  <script src="/app.js?v=12"></script>
+  <script src="/app.js?v=13"></script>
 </body>
 </html>

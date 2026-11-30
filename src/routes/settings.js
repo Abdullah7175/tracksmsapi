@@ -3,6 +3,7 @@
 const express = require('express');
 const settings = require('../settings');
 const { audit } = require('../db');
+const { clearSyncedCampaignData } = require('../campaign/offline-sheet');
 
 const router = express.Router();
 
@@ -25,6 +26,27 @@ router.put('/', async (req, res, next) => {
       meta: { keys: applied.map((a) => a.key) },
     });
     res.json({ ok: true, applied, settings: settings.getAll() });
+  } catch (err) {
+    next(err);
+  }
+});
+
+/**
+ * Flash synced offline snapshot + unfinished queue.
+ * Keeps sent SMS logs and all portal config / templates / WA / users.
+ * Body: { confirm: "RESET" }
+ */
+router.post('/clear-synced-data', async (req, res, next) => {
+  try {
+    const confirm = String(req.body?.confirm || '').trim().toUpperCase();
+    if (confirm !== 'RESET') {
+      res.status(400).json({
+        error: 'Type confirm: "RESET" to flash synced campaign data',
+      });
+      return;
+    }
+    const result = await clearSyncedCampaignData({ reason: 'portal_settings' });
+    res.json(result);
   } catch (err) {
     next(err);
   }

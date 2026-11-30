@@ -806,6 +806,46 @@
     }
   };
 
+  document.getElementById('btn-flash-synced').onclick = async () => {
+    const ok1 = confirm(
+      'Flash synced campaign data?\n\n' +
+        'WILL DELETE:\n' +
+        '• Offline / SMS-ready sync snapshot\n' +
+        '• Customer sheet for this week\n' +
+        '• Pending / failed / cancelled queue messages\n\n' +
+        'WILL KEEP:\n' +
+        '• Sent SMS logs\n' +
+        '• Who was messaged (no re-SMS this week)\n' +
+        '• Settings, templates, WhatsApp, opt-outs\n\n' +
+        'Worker will stay Stopped. Then use Sync now for fresh data.'
+    );
+    if (!ok1) return;
+    const typed = prompt('Type RESET to confirm flash:');
+    if (String(typed || '').trim().toUpperCase() !== 'RESET') {
+      alert('Cancelled — you must type RESET.');
+      return;
+    }
+    const msg = document.getElementById('flash-msg');
+    try {
+      const r = await api('/api/settings/clear-synced-data', {
+        method: 'POST',
+        body: JSON.stringify({ confirm: 'RESET' }),
+      });
+      msg.className = 'hint';
+      msg.textContent =
+        `Flashed: ${r.deleted?.offlineObjects || 0} objects, ${r.deleted?.sheetRows || 0} sheet rows, ` +
+        `${r.deleted?.queueMessages || 0} unfinished messages. Kept ${r.kept?.sentMessages || 0} sent logs. ` +
+        'Worker paused — click Sync now when ready.';
+      show(msg);
+      await refreshStatus();
+      await refreshDashboard().catch(() => {});
+    } catch (err) {
+      msg.className = 'form-error';
+      msg.textContent = err.message;
+      show(msg);
+    }
+  };
+
   document.getElementById('btn-refresh').onclick = () => {
     const active = document.querySelector('.nav-item.active')?.dataset.page || 'dashboard';
     showPage(active);

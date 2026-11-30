@@ -765,6 +765,82 @@ async function listSheet(week = weekKey(), { limit = 100, offset = 0, status, q 
   return { weekKey: week, q: term || null, total, rows };
 }
 
+/**
+ * Wipe synced campaign snapshot + unfinished queue only.
+ * Keeps: sent message logs, customer_sends, opt_outs, settings, templates, WA, users, audit.
+ */
+async function clearSyncedCampaignData({ reason = 'settings_flash' } = {}) {
+  const worker = require('../queue/worker');
+  await worker.setPaused(true, 'synced_data_cleared');
+
+  const count = async (sql, params = []) => {
+    const [rows] = await queryApp(sql, params);
+    return Number(rows[0]?.c || 0);
+  };
+
+  const before = {
+    offlineObjects: await count('SELECT COUNT(*) AS c FROM offline_sync_objects'),
+    sheetRows: await count('SELECT COUNT(*) AS c FROM offline_sheet'),
+    pendingQueue: await count(
+      `SELECT COUNT(*) AS c FROM messages WHERE status IN ('pending','sending','failed','skipped','cancelled')`
+    ),
+    sentKept: await count(`SELECT COUNT(*) AS c FROM messages WHERE status = 'sent'`),
+  };
+
+  const [delObj] = await queryApp('DELETE FROM offline_sync_objects');
+  const [delSheet] = await queryApp('DELETE FROM offline_sheet');
+  const [delQueue] = await queryApp(
+    `DELETE FROM messages
+     WHERE status IN ('pending','sending','failed','skipped','cancelled')`
+  );
+
+  try {
+    await queryApp('INSERT IGNORE INTO sync_meta (id) VALUES (1)');
+    await queryApp(
+      `UPDATE sync_meta SET
+         last_sync_at = NULL,
+         week_key = NULL,
+         gps_objects = NULL,
+         gps_offline = NULL,
+         gps_offline_sms_ready = NULL,
+         invalid_phones = NULL,
+         customers = NULL,
+         inserted = NULL,
+         updated = NULL,
+         blocked = NULL,
+         note = 'flashed',
+         updated_at = NOW()
+       WHERE id = 1`
+    );
+  } catch (err) {
+    logger.warn({ err: err.message }, 'sync_meta reset failed');
+  }
+
+  const deleted = {
+    offlineObjects: delObj.affectedRows || 0,
+    sheetRows: delSheet.affectedRows || 0,
+    queueMessages: delQueue.affectedRows || 0,
+  };
+
+  await audit(
+    'synced_data_cleared',
+    `Flashed sync snapshot + unfinished queue (${reason})`,
+    { meta: { before, deleted, kept: { sentMessages: before.sentKept } } }
+  );
+  logger.warn({ before, deleted }, 'synced campaign data cleared');
+
+  return {
+    ok: true,
+    paused: true,
+    before,
+    deleted,
+    kept: {
+      sentMessages: before.sentKept,
+      note: 'Kept sent logs, customer_sends, opt-outs, settings, templates, WhatsApp, users, audit logs',
+    },
+  };
+}
+
 module.exports = {
   isOptedOut,
   customerCooldown,
@@ -773,6 +849,7 @@ module.exports = {
   manualSendToCustomer,
   listSheet,
   listSyncObjects,
+  clearSyncedCampaignData,
   dayKey,
   weekKey,
 };

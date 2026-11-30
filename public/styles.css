@@ -59,6 +59,11 @@ body {
 .btn-warn { background: var(--warn-soft); color: var(--warn); border-color: #f0d2a8; }
 .btn-block { width: 100%; }
 .btn-danger { background: var(--bad-soft); color: var(--danger); border-color: #f5c2c2; }
+.danger-zone {
+  border-color: #f5c2c2;
+  background: linear-gradient(180deg, #fff8f8 0%, #fff 40%);
+}
+.danger-zone h3 { color: var(--danger); }
 
 .chip {
   display: inline-flex;
