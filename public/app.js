@@ -8,6 +8,7 @@
     dashboard: 'Dashboard',
     whatsapp: 'WhatsApp',
     campaign: 'Campaign',
+    templates: 'Templates',
     settings: 'Settings',
   };
 
@@ -77,6 +78,8 @@
       waPollTimer = setInterval(() => refreshWhatsApp().catch(() => {}), 3000);
     } else if (name === 'settings') {
       loadSettings().catch(alert);
+    } else if (name === 'templates') {
+      loadTemplates().catch(alert);
     } else if (name === 'campaign') {
       refreshSheet().catch(alert);
     } else {
@@ -168,6 +171,18 @@
       gpsDb.offlineApprox != null ? gpsDb.offlineApprox : '—';
     document.getElementById('stat-offline-hours').textContent =
       `≥ ${gpsDb.offlineHours || s.offlineHours || 48}h · from last sync`;
+    const smsReady = document.getElementById('stat-gps-sms-ready');
+    if (smsReady) {
+      smsReady.textContent =
+        gpsDb.offlineSmsReady != null ? gpsDb.offlineSmsReady : '—';
+    }
+    const invalidEl = document.getElementById('stat-gps-invalid');
+    if (invalidEl) {
+      invalidEl.textContent =
+        gpsDb.invalidPhones != null
+          ? `${gpsDb.invalidPhones} invalid phones skipped · Transport model`
+          : 'valid phone in Transport model';
+    }
 
     setDot('dot-app', appDb.ok ? 'ok' : 'bad');
     setDot('dot-gps', gpsDb.lastSyncAt ? 'ok' : 'warn');
@@ -363,6 +378,92 @@
       form.appendChild(label);
     }
   }
+
+  function esc(s) {
+    return String(s ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  async function loadTemplates() {
+    const data = await api('/api/templates');
+    const box = document.getElementById('templates-list');
+    const rows = data.templates || [];
+    if (!rows.length) {
+      box.innerHTML = '<p class="empty">No templates yet.</p>';
+      return;
+    }
+    box.innerHTML = rows
+      .map(
+        (t) => `
+      <article class="tpl-card" data-id="${t.id}">
+        <div class="tpl-head">
+          <input class="tpl-name" data-field="name" value="${esc(t.name)}" />
+          <label class="tpl-active"><input type="checkbox" data-field="active" ${t.active ? 'checked' : ''}/> Active</label>
+          <label class="tpl-weight">Weight <input type="number" min="1" max="100" data-field="weight" value="${Number(t.weight) || 1}"/></label>
+        </div>
+        <textarea data-field="body" rows="4">${esc(t.body)}</textarea>
+        <pre class="tpl-preview" data-preview>Preview…</pre>
+        <div class="btns">
+          <button type="button" class="btn btn-ghost" data-act="preview">Preview</button>
+          <button type="button" class="btn btn-primary" data-act="save">Save</button>
+        </div>
+      </article>`
+      )
+      .join('');
+
+    for (const card of box.querySelectorAll('.tpl-card')) {
+      previewCard(card).catch(() => {});
+    }
+  }
+
+  async function previewCard(card) {
+    const body = card.querySelector('[data-field="body"]').value;
+    const prev = card.querySelector('[data-preview]');
+    try {
+      const r = await api('/api/templates/preview', {
+        method: 'POST',
+        body: JSON.stringify({ body }),
+      });
+      prev.textContent = r.preview;
+    } catch (e) {
+      prev.textContent = e.message;
+    }
+  }
+
+  document.getElementById('templates-list').addEventListener('click', async (e) => {
+    const btn = e.target.closest('button[data-act]');
+    if (!btn) return;
+    const card = btn.closest('.tpl-card');
+    if (!card) return;
+    const id = card.dataset.id;
+    if (btn.dataset.act === 'preview') {
+      await previewCard(card);
+      return;
+    }
+    if (btn.dataset.act === 'save') {
+      try {
+        await api(`/api/templates/${id}`, {
+          method: 'PUT',
+          body: JSON.stringify({
+            name: card.querySelector('[data-field="name"]').value.trim(),
+            body: card.querySelector('[data-field="body"]').value,
+            active: card.querySelector('[data-field="active"]').checked,
+            weight: Number(card.querySelector('[data-field="weight"]').value) || 1,
+          }),
+        });
+        alert('Template saved.');
+        await previewCard(card);
+      } catch (err) {
+        alert(err.message);
+      }
+    }
+  });
+
+  document.getElementById('btn-tpl-refresh').onclick = () =>
+    loadTemplates().catch(alert);
 
   document.getElementById('btn-settings-save').onclick = async () => {
     const updates = {};

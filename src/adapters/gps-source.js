@@ -16,8 +16,9 @@ const { normalizePhone } = require('../utils/phone');
 const logger = require('../utils/logger');
 
 /**
- * Fetch active objects that have been offline longer than threshold.
- * @returns {Promise<Array<{imei,name,plate,phoneRaw,phone,dtServer,offlineHours}>>}
+ * Fetch active objects that have been offline longer than threshold
+ * and have a usable phone in Transport model (`gs_objects.model`).
+ * @returns {Promise<{objects: Array, stats: object}>}
  */
 async function getOfflineObjects(options = {}) {
   const settings = require('../settings');
@@ -83,7 +84,46 @@ async function getOfflineObjects(options = {}) {
     'gps offline objects fetched'
   );
 
-  return out;
+  return {
+    objects: out,
+    stats: {
+      offlineWithModelField: rows.length,
+      offlineSmsReady: out.length,
+      invalidPhones,
+      hours,
+    },
+  };
+}
+
+/** Lightweight totals for sync cache only (called during sync, not on every page refresh). */
+async function getGpsInventoryCounts(options = {}) {
+  const settings = require('../settings');
+  const hours = options.hours ?? settings.get('offline_hours') ?? config.offlineHours;
+  const seconds = Math.max(1, Math.floor(hours * 3600));
+
+  const [[{ total }]] = await queryGps(
+    `SELECT COUNT(*) AS total FROM gs_objects`
+  );
+  const [[{ active }]] = await queryGps(
+    `SELECT COUNT(*) AS active FROM gs_objects WHERE active = 'true'`
+  );
+  const [[{ offline }]] = await queryGps(
+    `SELECT COUNT(*) AS offline FROM gs_objects o
+     WHERE o.active = 'true'
+       AND (
+         o.dt_server IS NULL
+         OR CAST(o.dt_server AS CHAR) = '0000-00-00 00:00:00'
+         OR o.dt_server < DATE_SUB(UTC_TIMESTAMP(), INTERVAL ? SECOND)
+       )`,
+    [seconds]
+  );
+
+  return {
+    totalObjects: Number(total) || 0,
+    activeObjects: Number(active) || 0,
+    offlineObjects: Number(offline) || 0,
+    offlineHours: hours,
+  };
 }
 
 /**
@@ -120,5 +160,6 @@ function groupByCustomer(objects) {
 
 module.exports = {
   getOfflineObjects,
+  getGpsInventoryCounts,
   groupByCustomer,
 };

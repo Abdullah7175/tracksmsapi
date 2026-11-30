@@ -410,6 +410,73 @@ td { font-family: var(--mono); font-size: 0.78rem; color: var(--ink-soft); }
 .wa-card .btns { display: flex; flex-wrap: wrap; gap: 0.4rem; }
 .wa-card .btns .btn { padding: 0.45rem 0.7rem; font-size: 0.8rem; }
 
+.tpl-list {
+  display: grid;
+  gap: 1rem;
+}
+.tpl-card {
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: #fbfcfd;
+  padding: 1rem;
+  display: grid;
+  gap: 0.65rem;
+}
+.tpl-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  align-items: center;
+}
+.tpl-name {
+  flex: 1 1 160px;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  padding: 0.5rem 0.65rem;
+  font: inherit;
+  font-weight: 600;
+}
+.tpl-active, .tpl-weight {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: 0.84rem;
+  color: var(--ink-soft);
+}
+.tpl-weight input {
+  width: 4rem;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  padding: 0.4rem 0.5rem;
+  font: inherit;
+}
+.tpl-card textarea {
+  width: 100%;
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+  padding: 0.7rem 0.8rem;
+  font: inherit;
+  line-height: 1.45;
+  resize: vertical;
+  min-height: 90px;
+}
+.tpl-preview {
+  margin: 0;
+  white-space: pre-wrap;
+  font-family: var(--mono);
+  font-size: 0.78rem;
+  line-height: 1.45;
+  background: #eef3f6;
+  border-radius: 10px;
+  padding: 0.75rem 0.85rem;
+  color: var(--ink-soft);
+}
+.tpl-card .btns {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+}
+
 .settings-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));

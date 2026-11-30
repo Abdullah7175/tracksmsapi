@@ -29,6 +29,8 @@ async function ensureSyncMeta() {
       week_key CHAR(10) NULL,
       gps_objects INT UNSIGNED NULL,
       gps_offline INT UNSIGNED NULL,
+      gps_offline_sms_ready INT UNSIGNED NULL,
+      invalid_phones INT UNSIGNED NULL,
       customers INT UNSIGNED NULL,
       inserted INT UNSIGNED NULL,
       updated INT UNSIGNED NULL,
@@ -37,6 +39,14 @@ async function ensureSyncMeta() {
       updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
   `);
+  for (const col of [
+    'ALTER TABLE sync_meta ADD COLUMN gps_offline_sms_ready INT UNSIGNED NULL',
+    'ALTER TABLE sync_meta ADD COLUMN invalid_phones INT UNSIGNED NULL',
+  ]) {
+    try {
+      await queryApp(col);
+    } catch (_) {}
+  }
   await queryApp('INSERT IGNORE INTO sync_meta (id) VALUES (1)');
 }
 
@@ -96,6 +106,8 @@ router.get('/', async (req, res, next) => {
           name: config.gpsDb.database,
           objects: meta.gps_objects ?? null,
           offlineApprox: meta.gps_offline ?? null,
+          offlineSmsReady: meta.gps_offline_sms_ready ?? null,
+          invalidPhones: meta.invalid_phones ?? null,
           offlineHours: rt.offlineHours,
           lastSyncAt: meta.last_sync_at || null,
           note:

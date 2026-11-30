@@ -88,6 +88,7 @@ app.use('/api/messages', require('./routes/messages'));
 app.use('/api/queue', require('./routes/queue'));
 app.use('/api/optouts', require('./routes/optouts'));
 app.use('/api/campaign', require('./routes/campaign'));
+app.use('/api/templates', require('./routes/templates'));
 
 app.use(notFound);
 app.use(errorHandler);

@@ -1,7 +1,11 @@
 'use strict';
 
 const { queryApp, audit } = require('../db');
-const { getOfflineObjects, groupByCustomer } = require('../adapters/gps-source');
+const {
+  getOfflineObjects,
+  getGpsInventoryCounts,
+  groupByCustomer,
+} = require('../adapters/gps-source');
 const { config } = require('../config');
 const { weekKey, dayKey, formatDisplayDt } = require('../utils/time');
 const {
@@ -50,7 +54,8 @@ async function customerCooldown(phone) {
  */
 async function syncOfflineSheet(options = {}) {
   const wk = options.weekKey || weekKey();
-  const objects = await getOfflineObjects({ hours: options.hours });
+  const inventory = await getGpsInventoryCounts({ hours: options.hours });
+  const { objects, stats: offlineStats } = await getOfflineObjects({ hours: options.hours });
   const groups = groupByCustomer(objects);
 
   let inserted = 0;
@@ -139,7 +144,9 @@ async function syncOfflineSheet(options = {}) {
     meta: {
       weekKey: wk,
       customers: groups.length,
-      objects: objects.length,
+      objectsSmsReady: objects.length,
+      invalidPhones: offlineStats.invalidPhones,
+      inventory,
       inserted,
       updated,
       blocked,
@@ -163,32 +170,68 @@ async function syncOfflineSheet(options = {}) {
         updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
     `);
+    // Ensure extra columns for clearer stats (ignore if already exist)
+    try {
+      await queryApp('ALTER TABLE sync_meta ADD COLUMN gps_offline_sms_ready INT UNSIGNED NULL');
+    } catch (_) {}
+    try {
+      await queryApp('ALTER TABLE sync_meta ADD COLUMN invalid_phones INT UNSIGNED NULL');
+    } catch (_) {}
+
     await queryApp(
       `INSERT INTO sync_meta
-        (id, last_sync_at, week_key, gps_objects, gps_offline, customers, inserted, updated, blocked, note)
-       VALUES (1, NOW(), ?, ?, ?, ?, ?, ?, ?, 'sheet sync')
+        (id, last_sync_at, week_key, gps_objects, gps_offline, gps_offline_sms_ready,
+         invalid_phones, customers, inserted, updated, blocked, note)
+       VALUES (1, NOW(), ?, ?, ?, ?, ?, ?, ?, ?, ?, 'sheet sync')
        ON DUPLICATE KEY UPDATE
          last_sync_at = VALUES(last_sync_at),
          week_key = VALUES(week_key),
          gps_objects = VALUES(gps_objects),
          gps_offline = VALUES(gps_offline),
+         gps_offline_sms_ready = VALUES(gps_offline_sms_ready),
+         invalid_phones = VALUES(invalid_phones),
          customers = VALUES(customers),
          inserted = VALUES(inserted),
          updated = VALUES(updated),
          blocked = VALUES(blocked),
          note = VALUES(note)`,
-      [wk, objects.length, objects.length, groups.length, inserted, updated, blocked]
+      [
+        wk,
+        inventory.totalObjects,
+        inventory.offlineObjects,
+        objects.length,
+        offlineStats.invalidPhones,
+        groups.length,
+        inserted,
+        updated,
+        blocked,
+      ]
     );
   } catch (err) {
     logger.warn({ err: err.message }, 'sync_meta update failed');
   }
 
-  logger.info({ wk, customers: groups.length, inserted, updated, blocked }, 'offline sheet synced');
+  logger.info(
+    {
+      wk,
+      customers: groups.length,
+      smsReady: objects.length,
+      offlineAll: inventory.offlineObjects,
+      total: inventory.totalObjects,
+      inserted,
+      updated,
+      blocked,
+    },
+    'offline sheet synced'
+  );
 
   return {
     weekKey: wk,
     customers: groups.length,
     objects: objects.length,
+    totalObjects: inventory.totalObjects,
+    offlineObjects: inventory.offlineObjects,
+    invalidPhones: offlineStats.invalidPhones,
     inserted,
     updated,
     blocked,

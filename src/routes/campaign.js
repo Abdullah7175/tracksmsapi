@@ -81,11 +81,12 @@ router.get('/preview', async (req, res, next) => {
       });
     }
 
-    const objects = await getOfflineObjects();
+    const { objects, stats } = await getOfflineObjects();
     const groups = groupByCustomer(objects);
     res.json({
       source: 'live_gps',
       objectCount: objects.length,
+      stats,
       customerCount: groups.length,
       sample: groups.slice(0, 20).map((g) => ({
         phone: maskPhone(g.phone),

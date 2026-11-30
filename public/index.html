@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Sora:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/styles.css?v=4" />
+  <link rel="stylesheet" href="/styles.css?v=5" />
 </head>
 <body>
   <!-- LOGIN (only view until authenticated) -->
@@ -43,6 +43,7 @@
         <button type="button" class="nav-item active" data-page="dashboard">Dashboard</button>
         <button type="button" class="nav-item" data-page="whatsapp">WhatsApp</button>
         <button type="button" class="nav-item" data-page="campaign">Campaign</button>
+        <button type="button" class="nav-item" data-page="templates">Templates</button>
         <button type="button" class="nav-item" data-page="settings">Settings</button>
       </nav>
       <div class="sidebar-foot">
@@ -110,14 +111,19 @@
                   <em id="stat-gps-db-meta"></em>
                 </li>
                 <li>
-                  <span>GPS objects</span>
+                  <span>GPS objects (all)</span>
                   <strong id="stat-gps-objects">—</strong>
-                  <em>total trackers</em>
+                  <em>total in gs DB</em>
                 </li>
                 <li>
-                  <span>Offline trackers</span>
+                  <span>Offline (all)</span>
                   <strong id="stat-gps-offline">—</strong>
-                  <em id="stat-offline-hours">≥ 48h</em>
+                  <em id="stat-offline-hours">≥ 48h silent</em>
+                </li>
+                <li>
+                  <span>SMS-ready offline</span>
+                  <strong id="stat-gps-sms-ready">—</strong>
+                  <em id="stat-gps-invalid">valid phone in Transport model</em>
                 </li>
               </ul>
             </section>
@@ -237,6 +243,23 @@
           </section>
         </section>
 
+        <!-- TEMPLATES -->
+        <section id="page-templates" class="page view-hidden">
+          <section class="block">
+            <header class="block-head">
+              <div>
+                <h3>Message templates</h3>
+                <p class="hint">
+                  Variables: <code>{{objects}}</code>, <code>{{since}}</code>, <code>{{name}}</code>, <code>{{count}}</code>.
+                  Active templates are rotated randomly. Opt-out footer is added automatically.
+                </p>
+              </div>
+              <button type="button" id="btn-tpl-refresh" class="btn btn-ghost">Refresh</button>
+            </header>
+            <div id="templates-list" class="tpl-list"></div>
+          </section>
+        </section>
+
         <!-- SETTINGS -->
         <section id="page-settings" class="page view-hidden">
           <section class="block">
@@ -255,6 +278,6 @@
     </div>
   </div>
 
-  <script src="/app.js?v=4"></script>
+  <script src="/app.js?v=5"></script>
 </body>
 </html>
