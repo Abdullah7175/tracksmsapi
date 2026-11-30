@@ -298,7 +298,10 @@
         <td>${sheetStatusBadge(r.status)}</td>
         <td>${esc(r.skip_reason || '—')}</td>
         <td>${esc(r.oldest_offline_at || '—')}</td>
-        <td><div class="row-acts"><button type="button" class="btn btn-ghost btn-mini" data-copy="${esc(phone)}">Copy</button></div></td>`;
+        <td><div class="row-acts">
+          <button type="button" class="btn btn-ghost btn-mini" data-copy="${esc(phone)}">Copy</button>
+          <button type="button" class="btn btn-secondary btn-mini" data-manual-sheet="${r.id}" data-manual-phone="${esc(phone)}">Send</button>
+        </div></td>`;
       body.appendChild(tr);
     }
     document.getElementById('campaign-tab-meta').textContent =
@@ -388,14 +391,68 @@
   });
 
   document.getElementById('page-campaign').addEventListener('click', (e) => {
-    const btn = e.target.closest('[data-copy]');
-    if (!btn) return;
-    copyText(btn.getAttribute('data-copy'));
-    btn.textContent = 'Copied';
-    setTimeout(() => {
-      btn.textContent = 'Copy';
-    }, 900);
+    const copyBtn = e.target.closest('[data-copy]');
+    if (copyBtn) {
+      copyText(copyBtn.getAttribute('data-copy'));
+      copyBtn.textContent = 'Copied';
+      setTimeout(() => {
+        copyBtn.textContent = 'Copy';
+      }, 900);
+      return;
+    }
+    const sendBtn = e.target.closest('[data-manual-sheet]');
+    if (sendBtn) {
+      const phone = sendBtn.getAttribute('data-manual-phone') || '';
+      document.getElementById('manual-phone').value = phone;
+      document.getElementById('manual-live').checked = true;
+      if (!confirm(`Send live WhatsApp to ${phone} now?\n(Works even if already sent this week.)`)) return;
+      runManualSend({
+        sheetId: Number(sendBtn.getAttribute('data-manual-sheet')),
+        live: true,
+      }).catch(alert);
+    }
   });
+
+  async function runManualSend({ sheetId, phone, live }) {
+    const out = document.getElementById('manual-result');
+    out.classList.remove('view-hidden');
+    out.hidden = false;
+    out.textContent = live ? 'Sending…' : 'Building preview…';
+    try {
+      const body = { live: Boolean(live) };
+      if (sheetId) body.sheetId = sheetId;
+      if (phone) body.phone = phone;
+      const data = await api('/api/campaign/manual-send', {
+        method: 'POST',
+        body: JSON.stringify(body),
+      });
+      out.dir = data.lang === 'ur' ? 'rtl' : 'ltr';
+      out.textContent =
+        (data.mode === 'live' ? `SENT (${data.template})\n\n` : `PREVIEW (${data.template})\n\n`) +
+        (data.text || '');
+      if (data.mode === 'live') await refreshCampaign().catch(() => {});
+      return data;
+    } catch (err) {
+      out.dir = 'ltr';
+      out.textContent = err.message;
+      throw err;
+    }
+  }
+
+  document.getElementById('btn-manual-preview').onclick = () => {
+    const phone = document.getElementById('manual-phone').value.trim();
+    if (!phone) return alert('Enter phone number');
+    runManualSend({ phone, live: false }).catch(() => {});
+  };
+  document.getElementById('btn-manual-send').onclick = () => {
+    const phone = document.getElementById('manual-phone').value.trim();
+    if (!phone) return alert('Enter phone number');
+    if (!document.getElementById('manual-live').checked) {
+      return alert('Check “Live WhatsApp” to send for real, or use Preview first.');
+    }
+    if (!confirm(`Send live WhatsApp to ${phone} now? (Allowed even if already sent this week.)`)) return;
+    runManualSend({ phone, live: true }).catch(alert);
+  };
 
   document.getElementById('btn-obj-prev').onclick = () => {
     objOffset = Math.max(0, objOffset - OBJ_PAGE);
@@ -556,20 +613,27 @@
     }
   }
 
+  let templateLang = 'ur';
+
   async function loadTemplates() {
     const data = await api('/api/templates');
     const box = document.getElementById('templates-list');
     const modeHint = document.getElementById('tpl-mode-hint');
-    const rows = data.templates || [];
+    templateLang = data.lang || 'ur';
+    document.querySelectorAll('#lang-switch .seg').forEach((b) => {
+      b.classList.toggle('active', b.dataset.lang === templateLang);
+    });
+    const rows = (data.templates || []).filter((t) => t.lang === templateLang);
     if (modeHint) {
       modeHint.className = 'tpl-mode' + (data.mode === 'rotate' ? ' warn' : '');
       modeHint.textContent = data.hint || '';
     }
     if (!rows.length) {
-      box.innerHTML = '<p class="empty">No templates yet.</p>';
+      box.innerHTML = '<p class="empty">No templates for this language yet.</p>';
       return;
     }
     const activeIds = rows.filter((t) => t.active).map((t) => t.id);
+    const rtl = templateLang === 'ur';
     box.innerHTML = rows
       .map((t) => {
         const only = t.active && activeIds.length === 1;
@@ -583,11 +647,11 @@
           <input class="tpl-name" data-field="name" value="${esc(t.name)}" />
           <label class="tpl-active"><input type="checkbox" data-field="active" ${t.active ? 'checked' : ''}/> Active</label>
           <label class="tpl-weight">Weight <input type="number" min="1" max="100" data-field="weight" value="${Number(t.weight) || 1}"/></label>
-          ${only ? '<span class="badge-soft ok">only active</span>' : ''}
+          ${only ? '<span class="badge-soft ok">only active</span>' : t.active ? '<span class="badge-soft">in rotate</span>' : ''}
         </div>
         <p class="tpl-meta">${esc(used)}</p>
-        <textarea data-field="body" rows="4">${esc(t.body)}</textarea>
-        <pre class="tpl-preview" data-preview>Preview…</pre>
+        <textarea data-field="body" rows="10" dir="${rtl ? 'rtl' : 'ltr'}">${esc(t.body)}</textarea>
+        <pre class="tpl-preview" data-preview dir="${rtl ? 'rtl' : 'ltr'}">Preview…</pre>
         <div class="btns">
           <button type="button" class="btn btn-ghost" data-act="preview">Preview</button>
           <button type="button" class="btn btn-primary" data-act="save">Save</button>
@@ -608,13 +672,37 @@
     try {
       const r = await api('/api/templates/preview', {
         method: 'POST',
-        body: JSON.stringify({ body }),
+        body: JSON.stringify({ body, lang: templateLang }),
       });
+      prev.dir = r.lang === 'ur' ? 'rtl' : 'ltr';
       prev.textContent = r.preview;
     } catch (e) {
       prev.textContent = e.message;
     }
   }
+
+  document.getElementById('lang-switch').addEventListener('click', async (e) => {
+    const btn = e.target.closest('[data-lang]');
+    if (!btn) return;
+    try {
+      await api('/api/templates/lang', {
+        method: 'POST',
+        body: JSON.stringify({ lang: btn.dataset.lang }),
+      });
+      await loadTemplates();
+    } catch (err) {
+      alert(err.message);
+    }
+  });
+
+  document.getElementById('btn-tpl-rotate').onclick = async () => {
+    try {
+      await api('/api/templates/rotate-all', { method: 'POST', body: '{}' });
+      await loadTemplates();
+    } catch (err) {
+      alert(err.message);
+    }
+  };
 
   document.getElementById('templates-list').addEventListener('click', async (e) => {
     const btn = e.target.closest('button[data-act]');

@@ -422,6 +422,40 @@ td { font-family: var(--mono); font-size: 0.78rem; color: var(--ink-soft); }
 .wa-card .btns { display: flex; flex-wrap: wrap; gap: 0.4rem; }
 .wa-card .btns .btn { padding: 0.45rem 0.7rem; font-size: 0.8rem; }
 
+.manual-send-box {
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: #fbfcfd;
+  padding: 0.85rem 1rem;
+  margin-bottom: 1rem;
+  display: grid;
+  gap: 0.45rem;
+}
+.manual-send-box .inline-form {
+  flex-wrap: wrap;
+  align-items: center;
+}
+.check-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: 0.84rem;
+  color: var(--ink-soft);
+}
+.lang-switch { margin: 0; }
+.tpl-preview[dir="rtl"] {
+  text-align: right;
+  font-family: "Noto Nastaliq Urdu", "Jameel Noori Nastaleeq", "Segoe UI", Tahoma, sans-serif;
+  line-height: 1.9;
+  white-space: pre-wrap;
+}
+.tpl-card textarea[dir="rtl"] {
+  text-align: right;
+  direction: rtl;
+  font-family: "Noto Nastaliq Urdu", "Jameel Noori Nastaleeq", "Segoe UI", Tahoma, sans-serif;
+  line-height: 1.85;
+}
+
 .list-toolbar {
   display: flex;
   flex-wrap: wrap;

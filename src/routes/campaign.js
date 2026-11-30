@@ -5,6 +5,7 @@ const { z } = require('zod');
 const {
   syncOfflineSheet,
   queueEligibleFromSheet,
+  manualSendToCustomer,
   listSheet,
   listSyncObjects,
   weekKey,
@@ -22,6 +23,29 @@ router.post('/sync', async (req, res, next) => {
     });
     res.json(result);
   } catch (err) {
+    next(err);
+  }
+});
+
+/** Manual admin send / preview for one customer (bypasses already-sent). */
+router.post('/manual-send', async (req, res, next) => {
+  try {
+    const parsed = z
+      .object({
+        sheetId: z.number().int().positive().optional(),
+        phone: z.string().min(5).max(30).optional(),
+        objectNames: z.string().optional(),
+        live: z.boolean().optional().default(false),
+      })
+      .safeParse(req.body || {});
+    if (!parsed.success) return res.status(400).json({ error: 'validation' });
+    if (!parsed.data.sheetId && !parsed.data.phone) {
+      return res.status(400).json({ error: 'sheetId_or_phone_required' });
+    }
+    const result = await manualSendToCustomer(parsed.data);
+    res.json(result);
+  } catch (err) {
+    if (err.status) return res.status(err.status).json({ error: err.message });
     next(err);
   }
 });

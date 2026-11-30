@@ -32,6 +32,13 @@ const DEFINITIONS = [
   { key: 'typing_min_sec', type: 'number', label: 'Typing indicator min (sec)', def: () => config.typingMinSec },
   { key: 'typing_max_sec', type: 'number', label: 'Typing indicator max (sec)', def: () => config.typingMaxSec },
   { key: 'opt_out_footer', type: 'string', label: 'Opt-out footer text', def: () => config.optOutFooter },
+  {
+    key: 'message_lang',
+    type: 'string',
+    label: 'Message language',
+    description: 'ur = Urdu templates, en = English templates (use Templates page switch)',
+    def: () => 'ur',
+  },
   { key: 'circuit_breaker_failures', type: 'number', label: 'Circuit breaker failures', def: () => config.circuitBreakerFailures },
   {
     key: 'sheet_sync_cron',
@@ -197,6 +204,7 @@ function runtime() {
     typingMinSec: Number(get('typing_min_sec')),
     typingMaxSec: Number(get('typing_max_sec')),
     optOutFooter: String(get('opt_out_footer') || ''),
+    messageLang: String(get('message_lang') || 'ur') === 'en' ? 'en' : 'ur',
     circuitBreakerFailures: Number(get('circuit_breaker_failures')),
     sheetSyncCron: String(get('sheet_sync_cron')),
     sheetAutoQueue: Boolean(get('sheet_auto_queue')),

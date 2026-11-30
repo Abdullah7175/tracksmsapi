@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Sora:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/styles.css?v=7" />
+  <link rel="stylesheet" href="/styles.css?v=8" />
 </head>
 <body>
   <!-- LOGIN (only view until authenticated) -->
@@ -234,6 +234,18 @@
               <button type="button" class="seg" data-tab="customers">Customers (SMS)</button>
             </div>
 
+            <div class="manual-send-box">
+              <strong>Manual test send</strong>
+              <p class="hint">Sends the current language template to one customer (allowed even if already messaged). Check Live to hit WhatsApp.</p>
+              <div class="inline-form">
+                <input id="manual-phone" placeholder="Phone e.g. 03001234567" />
+                <label class="check-inline"><input id="manual-live" type="checkbox" /> Live WhatsApp</label>
+                <button type="button" id="btn-manual-preview" class="btn btn-ghost">Preview</button>
+                <button type="button" id="btn-manual-send" class="btn btn-primary">Send now</button>
+              </div>
+              <pre id="manual-result" class="tpl-preview view-hidden"></pre>
+            </div>
+
             <div class="list-toolbar">
               <input id="campaign-search" type="search" placeholder="Search IMEI, name, phone…" />
               <p id="campaign-tab-meta" class="hint"></p>
@@ -288,12 +300,19 @@
               <div>
                 <h3>Message templates</h3>
                 <p class="hint">
-                  Variables: <code>{{objects}}</code>, <code>{{since}}</code>, <code>{{name}}</code>, <code>{{count}}</code>.
+                  Variables: <code>{{objects}}</code>, <code>{{since}}</code>.
                   Opt-out footer is added automatically.
                 </p>
                 <p id="tpl-mode-hint" class="hint"></p>
               </div>
-              <button type="button" id="btn-tpl-refresh" class="btn btn-ghost">Refresh</button>
+              <div class="inline-form">
+                <div class="seg-tabs lang-switch" id="lang-switch" role="tablist">
+                  <button type="button" class="seg" data-lang="ur">اردو</button>
+                  <button type="button" class="seg" data-lang="en">English</button>
+                </div>
+                <button type="button" id="btn-tpl-rotate" class="btn btn-secondary">Use all 5 (rotate)</button>
+                <button type="button" id="btn-tpl-refresh" class="btn btn-ghost">Refresh</button>
+              </div>
             </header>
             <div id="templates-list" class="tpl-list"></div>
           </section>
@@ -317,6 +336,6 @@
     </div>
   </div>
 
-  <script src="/app.js?v=7"></script>
+  <script src="/app.js?v=8"></script>
 </body>
 </html>

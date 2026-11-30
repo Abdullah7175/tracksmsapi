@@ -7,13 +7,8 @@ const {
   groupByCustomer,
 } = require('../adapters/gps-source');
 const { config } = require('../config');
-const { weekKey, dayKey, formatDisplayDt } = require('../utils/time');
-const {
-  pickTemplate,
-  renderTemplate,
-  appendFooter,
-  formatObjectsList,
-} = require('../utils/templates');
+const { weekKey, dayKey } = require('../utils/time');
+const { buildMessageForRow } = require('../utils/templates');
 const { maskPhone } = require('../utils/mask');
 const logger = require('../utils/logger');
 
@@ -497,18 +492,7 @@ async function queueEligibleFromSheet(options = {}) {
         continue;
       }
 
-      const tpl = await pickTemplate();
-      const names = String(row.object_names || '').split('|').filter(Boolean);
-      const since = formatDisplayDt(row.oldest_offline_at);
-      const body = appendFooter(
-        renderTemplate(tpl.body, {
-          objects: formatObjectsList(names),
-          name: names[0] || 'Customer',
-          object: names[0] || '',
-          since,
-          count: String(names.length),
-        })
-      );
+      const built = await buildMessageForRow(row);
 
       const [ins] = await queryApp(
         `INSERT INTO messages
@@ -517,13 +501,13 @@ async function queueEligibleFromSheet(options = {}) {
          VALUES (?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?)`,
         [
           row.phone,
-          body,
+          built.text,
           `sheet:${wk}:${row.phone}`,
           row.object_imeis,
           row.object_names,
           force ? 1 : 0,
           require('../settings').runtime().dryRun ? 1 : 0,
-          tpl.id,
+          built.template.id,
           wk,
           `cust:${row.phone}`,
         ]
@@ -544,6 +528,146 @@ async function queueEligibleFromSheet(options = {}) {
   });
 
   return { weekKey: wk, ...results };
+}
+
+/**
+ * Manual admin send to one customer (bypasses cooldown / already-sent).
+ * live=true → send WhatsApp immediately even if Dry Run is on.
+ */
+async function manualSendToCustomer(options = {}) {
+  const wk = options.weekKey || weekKey();
+  const live = Boolean(options.live);
+  let row = null;
+
+  if (options.sheetId) {
+    const [rows] = await queryApp('SELECT * FROM offline_sheet WHERE id = ? LIMIT 1', [
+      options.sheetId,
+    ]);
+    row = rows[0] || null;
+  } else if (options.phone) {
+    const { normalizePhone } = require('../utils/phone');
+    const norm = normalizePhone(options.phone);
+    if (!norm.ok) {
+      const err = new Error(norm.error || 'invalid_phone');
+      err.status = 400;
+      throw err;
+    }
+    const [rows] = await queryApp(
+      'SELECT * FROM offline_sheet WHERE week_key = ? AND phone = ? LIMIT 1',
+      [wk, norm.phone]
+    );
+    row = rows[0] || null;
+    if (!row) {
+      // Allow manual send even without a sheet row
+      row = {
+        phone: norm.phone,
+        phone_raw: options.phone,
+        object_imeis: options.objectImeis || '',
+        object_names: options.objectNames || options.objects || 'your vehicle',
+        oldest_offline_at: null,
+      };
+    }
+  }
+
+  if (!row) {
+    const err = new Error('customer_not_found');
+    err.status = 404;
+    throw err;
+  }
+
+  const built = await buildMessageForRow(row);
+
+  if (!live) {
+    await audit('manual_send_preview', `Preview manual message for ${maskPhone(row.phone)}`, {
+      meta: { template: built.template.name, lang: built.lang },
+    });
+    return {
+      ok: true,
+      mode: 'preview',
+      phone: row.phone,
+      text: built.text,
+      template: built.template.name,
+      lang: built.lang,
+      hint: 'Pass live:true to send now (bypasses cooldown / already-sent).',
+    };
+  }
+
+  const { isReady, getClient } = require('../whatsapp/client');
+  const { toWhatsAppId } = require('../utils/phone');
+  if (!isReady()) {
+    const err = new Error('whatsapp_not_ready');
+    err.status = 409;
+    throw err;
+  }
+  const wa = getClient();
+  if (!wa) {
+    const err = new Error('whatsapp_no_client');
+    err.status = 409;
+    throw err;
+  }
+
+  const jid = toWhatsAppId(row.phone);
+  let numberId = null;
+  try {
+    numberId = await wa.getNumberId(jid);
+  } catch (_) {
+    numberId = null;
+  }
+  if (!numberId) {
+    const err = new Error('not_on_whatsapp');
+    err.status = 400;
+    throw err;
+  }
+
+  const chatId = numberId._serialized || jid;
+  await wa.sendMessage(chatId, built.text);
+
+  const [ins] = await queryApp(
+    `INSERT INTO messages
+      (phone, text, reference, object_imeis, object_names, status, force_send,
+       dry_run, template_id, campaign_week, dedup_key, sent_at)
+     VALUES (?, ?, ?, ?, ?, 'sent', 1, 0, ?, ?, ?, NOW())`,
+    [
+      row.phone,
+      built.text,
+      `manual:${wk}:${row.phone}:${Date.now()}`,
+      row.object_imeis || null,
+      row.object_names || null,
+      built.template.id,
+      wk,
+      `manual:${row.phone}`,
+    ]
+  );
+
+  if (row.id) {
+    await queryApp(
+      `UPDATE offline_sheet SET status = 'sent', queued_message_id = ?, skip_reason = 'manual_send'
+       WHERE id = ?`,
+      [ins.insertId, row.id]
+    );
+  }
+
+  await queryApp(
+    `INSERT INTO customer_sends (phone, last_sent_at, last_message_id, object_imeis)
+     VALUES (?, NOW(), ?, ?)
+     ON DUPLICATE KEY UPDATE last_sent_at = NOW(), last_message_id = VALUES(last_message_id),
+       object_imeis = VALUES(object_imeis)`,
+    [row.phone, ins.insertId, row.object_imeis || null]
+  );
+
+  await audit('manual_send_live', `Manual WhatsApp sent to ${maskPhone(row.phone)}`, {
+    meta: { messageId: ins.insertId, template: built.template.name, lang: built.lang },
+  });
+
+  return {
+    ok: true,
+    mode: 'live',
+    phone: row.phone,
+    messageId: ins.insertId,
+    text: built.text,
+    template: built.template.name,
+    lang: built.lang,
+  };
 }
 
 async function listSheet(week = weekKey(), { limit = 100, offset = 0, status } = {}) {
@@ -568,6 +692,7 @@ module.exports = {
   customerCooldown,
   syncOfflineSheet,
   queueEligibleFromSheet,
+  manualSendToCustomer,
   listSheet,
   listSyncObjects,
   dayKey,
