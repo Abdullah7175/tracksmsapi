@@ -15,6 +15,103 @@ const { maskPhone } = require('../utils/mask');
 
 const router = express.Router();
 
+/**
+ * Live diagnostic for one IMEI/phone/plate — why it is/isn't in offline sync.
+ * Hits gs DB once (admin debug only).
+ */
+router.get('/debug-object', async (req, res, next) => {
+  try {
+    const { queryGps } = require('../db');
+    const settings = require('../settings');
+    const { config } = require('../config');
+    const { normalizePhone } = require('../utils/phone');
+    const hours = settings.get('offline_hours') ?? config.offlineHours;
+    const seconds = Math.max(1, Math.floor(hours * 3600));
+    const q = String(req.query.imei || req.query.q || '').trim();
+    if (!q) return res.status(400).json({ error: 'imei_or_q_required' });
+
+    const [rows] = await queryGps(
+      `SELECT
+         o.imei, o.name, o.plate_number, o.model, o.vin, o.device, o.sim_number,
+         o.active, o.dt_server, o.object_expire, o.object_expire_dt,
+         TIMESTAMPDIFF(SECOND, o.dt_server, UTC_TIMESTAMP()) AS offline_seconds,
+         UTC_TIMESTAMP() AS db_utc_now,
+         DATE_SUB(UTC_TIMESTAMP(), INTERVAL ? SECOND) AS offline_cutoff
+       FROM gs_objects o
+       WHERE o.imei = ?
+          OR o.plate_number LIKE ?
+          OR o.name LIKE ?
+          OR o.model LIKE ?
+          OR o.sim_number LIKE ?
+       LIMIT 20`,
+      [seconds, q, `%${q}%`, `%${q}%`, `%${q}%`, `%${q}%`]
+    );
+
+    const analyzed = rows.map((r) => {
+      const activeOk = String(r.active).toLowerCase() === 'true';
+      const offlineOk =
+        r.dt_server == null ||
+        String(r.dt_server).startsWith('0000-00-00') ||
+        Number(r.offline_seconds) >= seconds;
+      const modelNorm = normalizePhone(r.model);
+      const reasons = [];
+      if (!activeOk) reasons.push(`active_is_${JSON.stringify(r.active)}_need_true`);
+      if (!offlineOk) {
+        reasons.push(
+          `not_offline_yet: last_seen_age_h=${r.offline_seconds != null ? (r.offline_seconds / 3600).toFixed(1) : 'null'} need_>=${hours}`
+        );
+      }
+      if (!modelNorm.ok) reasons.push(`model_phone_${modelNorm.error || 'invalid'}: ${JSON.stringify(r.model)}`);
+      if (activeOk && offlineOk && modelNorm.ok) reasons.push('SHOULD_BE_IN_SMS_READY_LIST — press Sync now');
+      else if (activeOk && offlineOk && !modelNorm.ok) reasons.push('would_be_in_all_offline_or_skipped — fix Transport model');
+      return {
+        imei: r.imei,
+        name: r.name,
+        plate: r.plate_number,
+        active: r.active,
+        model: r.model,
+        vin: r.vin,
+        sim_number: r.sim_number,
+        dt_server: r.dt_server,
+        offline_hours: r.offline_seconds != null ? Math.round((r.offline_seconds / 3600) * 10) / 10 : null,
+        offline_cutoff: r.offline_cutoff,
+        db_utc_now: r.db_utc_now,
+        phone_normalized: modelNorm.ok ? modelNorm.phone : null,
+        verdict: reasons,
+      };
+    });
+
+    // Also check app snapshot
+    const { queryApp } = require('../db');
+    const { weekKey } = require('../campaign/offline-sheet');
+    const wk = weekKey();
+    const imeis = analyzed.map((a) => a.imei);
+    let snapshot = [];
+    if (imeis.length) {
+      const [snap] = await queryApp(
+        `SELECT imei, name, phone_raw, phone, phone_status, dt_server, skip_reason
+         FROM offline_sync_objects
+         WHERE week_key = ? AND imei IN (${imeis.map(() => '?').join(',')})`,
+        [wk, ...imeis]
+      );
+      snapshot = snap;
+    }
+
+    res.json({
+      query: q,
+      offlineHoursRule: hours,
+      live_gs: analyzed,
+      app_snapshot: snapshot,
+      hint:
+        analyzed.length === 0
+          ? 'No row in gs_objects for this search'
+          : 'See verdict[] on each live_gs row. If SHOULD_BE… then Sync now. Online objects (age < 48h) are excluded on purpose.',
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
 router.post('/sync', async (req, res, next) => {
   try {
     const result = await syncOfflineSheet({

@@ -16,31 +16,57 @@ const { config } = require('../config');
 const { normalizePhone } = require('../utils/phone');
 const logger = require('../utils/logger');
 
+/** Prefer Transport model; if empty/invalid, try VIN / sim for a PK mobile. */
+function resolvePhoneFields(r) {
+  const candidates = [
+    r.phone_raw,
+    r.vin,
+    r.sim_number,
+  ]
+    .map((v) => (v == null ? '' : String(v).trim()))
+    .filter(Boolean);
+
+  let bestRaw = candidates[0] || '';
+  let phone = null;
+  let phoneStatus = bestRaw ? 'invalid_phone' : 'no_phone';
+  let skipReason = bestRaw ? 'invalid_phone' : 'no_phone';
+
+  for (const raw of candidates) {
+    const direct = normalizePhone(raw);
+    if (direct.ok) {
+      return { phoneRaw: raw, phone: direct.phone, phoneStatus: 'ready', skipReason: null };
+    }
+    // VIN like "1234-03452656642" — pull embedded 03XXXXXXXXX / 3XXXXXXXXX
+    const m = String(raw).match(/(?:\+?92|0)?3\d{9}/);
+    if (m) {
+      const embedded = normalizePhone(m[0]);
+      if (embedded.ok) {
+        return {
+          phoneRaw: raw,
+          phone: embedded.phone,
+          phoneStatus: 'ready',
+          skipReason: null,
+        };
+      }
+    }
+    if (!bestRaw) bestRaw = raw;
+    skipReason = direct.error || 'invalid_phone';
+  }
+
+  return { phoneRaw: bestRaw, phone, phoneStatus, skipReason };
+}
+
 function mapRow(r, seconds) {
   const offlineSec =
     r.offline_seconds != null ? Number(r.offline_seconds) : seconds + 1;
-  const phoneRaw = r.phone_raw != null ? String(r.phone_raw).trim() : '';
   const baseName = r.name || String(r.imei);
   const plate = r.plate_number || '';
   // Avoid "Name (PLATE) (PLATE)" when GPS name already includes the plate
   const displayName =
     plate && !String(baseName).includes(plate) ? `${baseName} (${plate})` : baseName;
 
-  let phoneStatus = 'no_phone';
-  let phone = null;
-  let skipReason = 'no_phone';
-
-  if (phoneRaw) {
-    const norm = normalizePhone(phoneRaw);
-    if (norm.ok) {
-      phoneStatus = 'ready';
-      phone = norm.phone;
-      skipReason = null;
-    } else {
-      phoneStatus = 'invalid_phone';
-      skipReason = norm.error || 'invalid_phone';
-    }
-  }
+  const resolved = resolvePhoneFields(r);
+  const { phoneRaw, phone, phoneStatus, skipReason } = resolved;
 
   return {
     imei: String(r.imei),
