@@ -156,21 +156,35 @@
     document.getElementById('stat-app-db').textContent = appDb.ok ? 'Connected' : 'Down';
     document.getElementById('stat-app-db-meta').textContent =
       `${appDb.name || ''} @ ${appDb.host || ''} · ${appDb.latencyMs ?? '—'}ms`;
-    document.getElementById('stat-gps-db').textContent = gpsDb.ok ? 'Connected' : 'Down';
-    document.getElementById('stat-gps-db-meta').textContent = gpsDb.ok
-      ? `${gpsDb.name || ''} @ ${gpsDb.host || ''} · ${gpsDb.latencyMs ?? '—'}ms`
-      : `${gpsDb.error || 'unreachable'} · ${gpsDb.name || ''} @ ${gpsDb.host || ''}`;
+    document.getElementById('stat-gps-db').textContent = gpsDb.lastSyncAt
+      ? 'Idle (cached)'
+      : 'Not synced';
+    document.getElementById('stat-gps-db-meta').textContent = gpsDb.lastSyncAt
+      ? `${gpsDb.name || ''} @ ${gpsDb.host || ''} · last sync ${gpsDb.lastSyncAt}`
+      : `${gpsDb.note || 'Press Sync to read gs DB'} · ${gpsDb.name || ''} @ ${gpsDb.host || ''}`;
     document.getElementById('stat-gps-objects').textContent =
       gpsDb.objects != null ? gpsDb.objects : '—';
     document.getElementById('stat-gps-offline').textContent =
       gpsDb.offlineApprox != null ? gpsDb.offlineApprox : '—';
     document.getElementById('stat-offline-hours').textContent =
-      `≥ ${gpsDb.offlineHours || s.offlineHours || 48}h silent`;
+      `≥ ${gpsDb.offlineHours || s.offlineHours || 48}h · from last sync`;
 
     setDot('dot-app', appDb.ok ? 'ok' : 'bad');
-    setDot('dot-gps', gpsDb.ok ? 'ok' : 'bad');
+    setDot('dot-gps', gpsDb.lastSyncAt ? 'ok' : 'warn');
     document.getElementById('lbl-app').textContent = appDb.ok ? 'App DB ok' : 'App DB down';
-    document.getElementById('lbl-gps').textContent = gpsDb.ok ? 'GPS DB ok' : 'GPS DB down';
+    document.getElementById('lbl-gps').textContent = gpsDb.lastSyncAt
+      ? 'GPS cached'
+      : 'GPS not synced';
+
+    const quotaSub = document.getElementById('stat-quota');
+    if (quotaSub && s.quota) {
+      if (s.quota.mode === 'per_whatsapp') {
+        quotaSub.textContent =
+          `of ${s.quota.limit} total (${s.quota.perAccountLimit}/WA · ${s.quota.accounts?.length || 0} numbers)`;
+      } else {
+        quotaSub.textContent = `of ${s.quota.limit} · warmup day ${s.quota.warmupDay}`;
+      }
+    }
 
     const readyCount = s.whatsapp?.readyCount || 0;
     setDot('dot-wa', readyCount ? 'ok' : s.whatsapp?.hasQr ? 'warn' : 'bad');

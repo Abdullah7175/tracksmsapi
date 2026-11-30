@@ -33,8 +33,20 @@ const DEFINITIONS = [
   { key: 'typing_max_sec', type: 'number', label: 'Typing indicator max (sec)', def: () => config.typingMaxSec },
   { key: 'opt_out_footer', type: 'string', label: 'Opt-out footer text', def: () => config.optOutFooter },
   { key: 'circuit_breaker_failures', type: 'number', label: 'Circuit breaker failures', def: () => config.circuitBreakerFailures },
-  { key: 'sheet_sync_cron', type: 'string', label: 'Sheet sync cron', description: 'node-cron expression', def: () => config.sheetSyncCron },
-  { key: 'sheet_auto_queue', type: 'boolean', label: 'Auto-queue after sheet sync', def: () => config.sheetAutoQueue },
+  {
+    key: 'sheet_sync_cron',
+    type: 'string',
+    label: 'Sheet sync cron',
+    description: 'When to read live gs DB (default 08:00, 18:00, 00:00 Karachi)',
+    def: () => config.sheetSyncCron,
+  },
+  {
+    key: 'sheet_auto_queue',
+    type: 'boolean',
+    label: 'Auto-queue after sheet sync',
+    description: 'If on, eligible rows are queued automatically after sync (sending still needs Start)',
+    def: () => config.sheetAutoQueue,
+  },
   { key: 'print_qr_terminal', type: 'boolean', label: 'Print QR in terminal', description: 'Keep off — use portal WhatsApp page', def: () => false },
   { key: 'wa_auto_restore', type: 'boolean', label: 'Restore WhatsApp sessions on startup', def: () => true },
   {
@@ -48,7 +60,14 @@ const DEFINITIONS = [
     key: 'sheet_sync_on_startup',
     type: 'boolean',
     label: 'Sync offline sheet on startup',
-    description: 'Pull offline customers from GPS DB when the app starts',
+    description: 'Keep OFF so gs DB is not hit on every app restart (use schedule or Sync button)',
+    def: () => false,
+  },
+  {
+    key: 'daily_limit_per_whatsapp',
+    type: 'boolean',
+    label: 'Daily limit per WhatsApp number',
+    description: 'If ON, each connected WhatsApp has its own daily cap (2 numbers ≈ 2× limit). If OFF, one shared cap.',
     def: () => true,
   },
 ];
@@ -185,6 +204,7 @@ function runtime() {
     waAutoRestore: Boolean(get('wa_auto_restore')),
     workerStartPaused: Boolean(get('worker_start_paused')),
     sheetSyncOnStartup: Boolean(get('sheet_sync_on_startup')),
+    dailyLimitPerWhatsapp: Boolean(get('daily_limit_per_whatsapp')),
   };
 }
 

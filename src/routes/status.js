@@ -1,7 +1,7 @@
 'use strict';
 
 const express = require('express');
-const { queryApp, queryGps } = require('../db');
+const { queryApp } = require('../db');
 const { getState, isReady } = require('../whatsapp/client');
 const { getQuotaStatus } = require('../queue/limits');
 const { getWorkerState, isWorkerRunning } = require('../queue/worker');
@@ -21,6 +21,25 @@ async function checkDb(fn) {
   }
 }
 
+async function ensureSyncMeta() {
+  await queryApp(`
+    CREATE TABLE IF NOT EXISTS sync_meta (
+      id TINYINT UNSIGNED NOT NULL PRIMARY KEY DEFAULT 1,
+      last_sync_at DATETIME NULL,
+      week_key CHAR(10) NULL,
+      gps_objects INT UNSIGNED NULL,
+      gps_offline INT UNSIGNED NULL,
+      customers INT UNSIGNED NULL,
+      inserted INT UNSIGNED NULL,
+      updated INT UNSIGNED NULL,
+      blocked INT UNSIGNED NULL,
+      note VARCHAR(255) NULL,
+      updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+  `);
+  await queryApp('INSERT IGNORE INTO sync_meta (id) VALUES (1)');
+}
+
 router.get('/', async (req, res, next) => {
   try {
     const rt = settings.runtime();
@@ -34,36 +53,28 @@ router.get('/', async (req, res, next) => {
     const queue = { pending: 0, sending: 0, sent: 0, failed: 0, skipped: 0, cancelled: 0 };
     for (const r of counts) queue[r.status] = r.c;
 
+    const wk = weekKey();
     const [sheet] = await queryApp(
       `SELECT status, COUNT(*) AS c FROM offline_sheet WHERE week_key = ? GROUP BY status`,
-      [weekKey()]
+      [wk]
     );
 
     const appDb = await checkDb(() => queryApp('SELECT 1 AS ok'));
 
-    let gpsObjects = null;
-    let gpsOfflineApprox = null;
-    const gpsDb = await checkDb(async () => {
-      const [[{ c }]] = await queryGps('SELECT COUNT(*) AS c FROM gs_objects');
-      gpsObjects = c;
-      const [[{ offline }]] = await queryGps(
-        `SELECT COUNT(*) AS offline FROM gs_objects o
-         WHERE o.active = 'true'
-           AND (
-             o.dt_server IS NULL
-             OR CAST(o.dt_server AS CHAR) = '0000-00-00 00:00:00'
-             OR o.dt_server < DATE_SUB(UTC_TIMESTAMP(), INTERVAL ? SECOND)
-           )`,
-        [Math.floor(rt.offlineHours * 3600)]
-      );
-      gpsOfflineApprox = offline;
-    });
+    // Do NOT query live gs_* on every dashboard refresh.
+    // Counts come from last sheet sync (cached in app DB).
+    await ensureSyncMeta();
+    const [metaRows] = await queryApp('SELECT * FROM sync_meta WHERE id = 1');
+    const meta = metaRows[0] || {};
+
+    const gpsConfigured = Boolean(config.gpsDb.host && config.gpsDb.database);
+    const hasSync = Boolean(meta.last_sync_at);
 
     res.json({
       ok: true,
       time: new Date().toISOString(),
       dayKey: dayKey(),
-      weekKey: weekKey(),
+      weekKey: wk,
       dryRun: rt.dryRun,
       timezone: config.tz,
       sendingWindow: {
@@ -78,13 +89,29 @@ router.get('/', async (req, res, next) => {
           name: config.appDb.database,
         },
         gps: {
-          ...gpsDb,
+          // "ok" means configured + we have a successful sync cache (not a live heavy query)
+          ok: gpsConfigured && hasSync,
+          idle: true,
           host: config.gpsDb.host,
           name: config.gpsDb.database,
-          objects: gpsObjects,
-          offlineApprox: gpsOfflineApprox,
+          objects: meta.gps_objects ?? null,
+          offlineApprox: meta.gps_offline ?? null,
           offlineHours: rt.offlineHours,
+          lastSyncAt: meta.last_sync_at || null,
+          note:
+            hasSync
+              ? 'Counts from last sheet sync — live gs DB is not queried on refresh'
+              : 'No sync yet — press Sync offline sheet (scheduled: 08:00, 18:00, 00:00)',
         },
+      },
+      sync: {
+        lastSyncAt: meta.last_sync_at || null,
+        weekKey: meta.week_key || null,
+        customers: meta.customers ?? null,
+        inserted: meta.inserted ?? null,
+        updated: meta.updated ?? null,
+        blocked: meta.blocked ?? null,
+        cron: rt.sheetSyncCron,
       },
       whatsapp: {
         ...wa,

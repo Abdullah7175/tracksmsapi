@@ -1,9 +1,7 @@
 'use strict';
 
-const { config } = require('../config');
 const { queryApp, withAppTransaction } = require('../db');
 const { dayKey, daysBetweenKeys } = require('../utils/time');
-const logger = require('../utils/logger');
 
 async function ensureWarmupRow() {
   await queryApp('INSERT IGNORE INTO warmup_state (id, first_send_day) VALUES (1, NULL)');
@@ -40,21 +38,31 @@ async function getEffectiveDailyLimit(today = dayKey()) {
   };
 }
 
-async function getTodayCount(today = dayKey()) {
+/** Counter key: shared day, or per WhatsApp account. */
+function counterKey(today, waAccountId) {
+  const settings = require('../settings');
+  if (settings.runtime().dailyLimitPerWhatsapp && waAccountId) {
+    return `${today}#wa#${waAccountId}`;
+  }
+  return today;
+}
+
+async function getTodayCount(key) {
   const [rows] = await queryApp(
     'SELECT sent_count, limit_applied FROM daily_counters WHERE day_key = ?',
-    [today]
+    [key]
   );
   if (!rows.length) return { sent: 0, limitApplied: 0 };
   return { sent: rows[0].sent_count, limitApplied: rows[0].limit_applied };
 }
 
 /**
- * Atomically reserve one send slot for today.
- * Returns { ok, remaining, limit, sent } — must be called BEFORE actual send.
+ * Atomically reserve one send slot.
+ * @param {number|null} waAccountId
  */
-async function reserveSendSlot() {
+async function reserveSendSlot(waAccountId = null) {
   const today = dayKey();
+  const key = counterKey(today, waAccountId);
   const { limit, warmupDay } = await getEffectiveDailyLimit(today);
 
   return withAppTransaction(async (conn) => {
@@ -62,25 +70,32 @@ async function reserveSendSlot() {
       `INSERT INTO daily_counters (day_key, sent_count, limit_applied)
        VALUES (?, 0, ?)
        ON DUPLICATE KEY UPDATE limit_applied = VALUES(limit_applied)`,
-      [today, limit]
+      [key, limit]
     );
 
     const [rows] = await conn.query(
       'SELECT sent_count FROM daily_counters WHERE day_key = ? FOR UPDATE',
-      [today]
+      [key]
     );
     const sent = rows[0].sent_count;
     if (sent >= limit) {
-      return { ok: false, remaining: 0, limit, sent, warmupDay, dayKey: today };
+      return {
+        ok: false,
+        remaining: 0,
+        limit,
+        sent,
+        warmupDay,
+        dayKey: key,
+        waAccountId: waAccountId || null,
+      };
     }
 
     await conn.query(
       'UPDATE daily_counters SET sent_count = sent_count + 1, limit_applied = ? WHERE day_key = ?',
-      [limit, today]
+      [limit, key]
     );
 
     const settings = require('../settings');
-    // Mark warmup first day on first successful reservation of a non-dry path
     const [w] = await conn.query('SELECT first_send_day FROM warmup_state WHERE id = 1 FOR UPDATE');
     if (!w[0]?.first_send_day && !settings.runtime().dryRun) {
       await conn.query('UPDATE warmup_state SET first_send_day = ? WHERE id = 1', [today]);
@@ -92,29 +107,65 @@ async function reserveSendSlot() {
       limit,
       sent: sent + 1,
       warmupDay,
-      dayKey: today,
+      dayKey: key,
+      waAccountId: waAccountId || null,
     };
   });
 }
 
-/** Roll back a reserved slot if send failed / skipped after reserve. */
-async function releaseSendSlot(forDay = dayKey()) {
+async function releaseSendSlot(forKey = dayKey()) {
   await queryApp(
     `UPDATE daily_counters
      SET sent_count = GREATEST(0, sent_count - 1)
      WHERE day_key = ? AND sent_count > 0`,
-    [forDay]
+    [forKey]
   );
 }
 
 async function getQuotaStatus() {
   const settings = require('../settings');
+  const { listReadyAccounts } = require('../whatsapp/client');
   const rt = settings.runtime();
   const today = dayKey();
   const { limit, warmupDay } = await getEffectiveDailyLimit(today);
+  const ready = listReadyAccounts();
+
+  if (rt.dailyLimitPerWhatsapp && ready.length) {
+    const accounts = [];
+    let sentTotal = 0;
+    let remainingTotal = 0;
+    for (const a of ready) {
+      const key = counterKey(today, a.id);
+      const { sent } = await getTodayCount(key);
+      const remaining = Math.max(0, limit - sent);
+      sentTotal += sent;
+      remainingTotal += remaining;
+      accounts.push({
+        id: a.id,
+        label: a.label,
+        sent,
+        limit,
+        remaining,
+      });
+    }
+    return {
+      dayKey: today,
+      mode: 'per_whatsapp',
+      sent: sentTotal,
+      limit: limit * ready.length,
+      remaining: remainingTotal,
+      perAccountLimit: limit,
+      accounts,
+      warmupDay,
+      warmupEnabled: rt.warmupEnabled,
+      hardCap: rt.dailyLimit,
+    };
+  }
+
   const { sent } = await getTodayCount(today);
   return {
     dayKey: today,
+    mode: 'global',
     sent,
     limit,
     remaining: Math.max(0, limit - sent),
@@ -132,4 +183,5 @@ module.exports = {
   reserveSendSlot,
   releaseSendSlot,
   getQuotaStatus,
+  counterKey,
 };

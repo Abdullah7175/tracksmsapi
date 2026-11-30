@@ -146,9 +146,27 @@ function isReady() {
 
 /** Prefer default ready account; else any ready. */
 function getClient() {
-  const all = [...sessions.values()].filter((s) => s.ready && s.client);
+  const rt = pickSendAccount();
+  return rt ? rt.client : null;
+}
+
+function listReadyAccounts() {
+  return [...sessions.values()].filter((s) => s.ready && s.client);
+}
+
+let rrIndex = 0;
+
+/** Round-robin among ready WhatsApp accounts (for multi-number sending). */
+function pickSendAccount() {
+  const all = listReadyAccounts();
   if (!all.length) return null;
-  return (all.find((s) => s.isDefault) || all[0]).client;
+  const preferred = all.find((s) => s.isDefault);
+  if (all.length === 1) return all[0];
+  // Prefer default first slot, then rotate
+  const ordered = preferred ? [preferred, ...all.filter((s) => s.id !== preferred.id)] : all;
+  const pick = ordered[rrIndex % ordered.length];
+  rrIndex += 1;
+  return pick;
 }
 
 function onReady(fn) {
@@ -513,4 +531,6 @@ module.exports = {
   reconnectAccount,
   deleteAccount,
   publicSession,
+  listReadyAccounts,
+  pickSendAccount,
 };

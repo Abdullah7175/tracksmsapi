@@ -62,9 +62,29 @@ router.get('/sheet', async (req, res, next) => {
 
 router.get('/preview', async (req, res, next) => {
   try {
+    // Default: use cached offline_sheet (no live gs hit).
+    // Pass ?live=1 only when you intentionally want a heavy live GPS query.
+    if (String(req.query.live || '') !== '1') {
+      const data = await listSheet(weekKey(), { limit: 20, offset: 0 });
+      return res.json({
+        source: 'cached_sheet',
+        weekKey: data.weekKey,
+        total: data.total,
+        sample: data.rows.slice(0, 20).map((r) => ({
+          phone: maskPhone(r.phone),
+          objectCount: r.object_count,
+          names: String(r.object_names || '').split('|').slice(0, 5),
+          oldestOfflineAt: r.oldest_offline_at,
+          status: r.status,
+        })),
+        hint: 'Cached from last sync. Use ?live=1 only for a live gs DB scan.',
+      });
+    }
+
     const objects = await getOfflineObjects();
     const groups = groupByCustomer(objects);
     res.json({
+      source: 'live_gps',
       objectCount: objects.length,
       customerCount: groups.length,
       sample: groups.slice(0, 20).map((g) => ({

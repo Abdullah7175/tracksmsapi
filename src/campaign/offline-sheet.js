@@ -146,6 +146,43 @@ async function syncOfflineSheet(options = {}) {
     },
   });
 
+  // Cache snapshot in app DB so dashboard never needs live gs counts
+  try {
+    await queryApp(`
+      CREATE TABLE IF NOT EXISTS sync_meta (
+        id TINYINT UNSIGNED NOT NULL PRIMARY KEY DEFAULT 1,
+        last_sync_at DATETIME NULL,
+        week_key CHAR(10) NULL,
+        gps_objects INT UNSIGNED NULL,
+        gps_offline INT UNSIGNED NULL,
+        customers INT UNSIGNED NULL,
+        inserted INT UNSIGNED NULL,
+        updated INT UNSIGNED NULL,
+        blocked INT UNSIGNED NULL,
+        note VARCHAR(255) NULL,
+        updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+    `);
+    await queryApp(
+      `INSERT INTO sync_meta
+        (id, last_sync_at, week_key, gps_objects, gps_offline, customers, inserted, updated, blocked, note)
+       VALUES (1, NOW(), ?, ?, ?, ?, ?, ?, ?, 'sheet sync')
+       ON DUPLICATE KEY UPDATE
+         last_sync_at = VALUES(last_sync_at),
+         week_key = VALUES(week_key),
+         gps_objects = VALUES(gps_objects),
+         gps_offline = VALUES(gps_offline),
+         customers = VALUES(customers),
+         inserted = VALUES(inserted),
+         updated = VALUES(updated),
+         blocked = VALUES(blocked),
+         note = VALUES(note)`,
+      [wk, objects.length, objects.length, groups.length, inserted, updated, blocked]
+    );
+  } catch (err) {
+    logger.warn({ err: err.message }, 'sync_meta update failed');
+  }
+
   logger.info({ wk, customers: groups.length, inserted, updated, blocked }, 'offline sheet synced');
 
   return {

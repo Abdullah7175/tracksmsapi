@@ -18,10 +18,14 @@ function createPool(cfg, label) {
     // GPS gateway stores DATETIME as UTC; app DB uses Karachi wall-clock.
     timezone: label === 'gps' ? 'Z' : '+05:00',
     waitForConnections: true,
-    connectionLimit: label === 'gps' ? 5 : 20,
+    // GPS: tiny pool, no keep-alive — connect only during scheduled/manual sync
+    connectionLimit: label === 'gps' ? 2 : 20,
     queueLimit: 0,
-    enableKeepAlive: true,
+    enableKeepAlive: label !== 'gps',
     keepAliveInitialDelay: 0,
+    // Drop idle GPS connections quickly so we don't sit on the busy tracker DB
+    idleTimeout: label === 'gps' ? 5000 : 60000,
+    maxIdle: label === 'gps' ? 0 : 10,
     dateStrings: false,
   });
 }

@@ -86,7 +86,8 @@ const config = {
   optOutFooter: process.env.OPT_OUT_FOOTER || 'Reply STOP to opt out.',
   circuitBreakerFailures: envInt('CIRCUIT_BREAKER_FAILURES', 5),
 
-  sheetSyncCron: process.env.SHEET_SYNC_CRON || '0 */6 * * *',
+  // Default: 08:00, 18:00, 00:00 Asia/Karachi — not continuous
+  sheetSyncCron: process.env.SHEET_SYNC_CRON || '0 8,18,0 * * *',
   sheetAutoQueue: envBool('SHEET_AUTO_QUEUE', false),
 
   waSessionPath: process.env.WA_SESSION_PATH || './.wwebjs_auth',

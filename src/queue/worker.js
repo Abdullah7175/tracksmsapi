@@ -2,7 +2,7 @@
 
 const { queryApp, audit } = require('../db');
 const { reserveSendSlot, releaseSendSlot, getQuotaStatus } = require('./limits');
-const { isReady, getClient } = require('../whatsapp/client');
+const { isReady, pickSendAccount } = require('../whatsapp/client');
 const { isWithinSendingWindow, randomInt, sleep } = require('../utils/time');
 const { toWhatsAppId } = require('../utils/phone');
 const { maskPhone } = require('../utils/mask');
@@ -128,7 +128,8 @@ async function processOne(msg) {
     }
   }
 
-  const quota = await reserveSendSlot();
+  const account = (!rt.dryRun && !msg.dry_run) ? pickSendAccount() : null;
+  const quota = await reserveSendSlot(account ? account.id : null);
   if (!quota.ok) {
     // Put back to pending — daily cap reached
     await queryApp(
@@ -158,7 +159,7 @@ async function processOne(msg) {
       return;
     }
 
-    if (!isReady()) {
+    if (!isReady() || !account) {
       await releaseSendSlot(quota.dayKey);
       await queryApp(
         `UPDATE messages SET status = 'pending', attempts = GREATEST(0, attempts - 1),
@@ -169,7 +170,7 @@ async function processOne(msg) {
       return;
     }
 
-    const wa = getClient();
+    const wa = account.client;
     if (!wa) {
       await releaseSendSlot(quota.dayKey);
       await queryApp(
