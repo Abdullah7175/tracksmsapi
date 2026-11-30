@@ -25,8 +25,21 @@ async function customerCooldown(phone) {
   const settings = require('../settings');
   const rt = settings.runtime();
   const minDays = Math.min(rt.dedupDays, Math.max(rt.minResendDays, 1));
+  // Only real WhatsApp sends block; dry_run_simulated never starts the timer
   const [rows] = await queryApp(
-    'SELECT last_sent_at FROM customer_sends WHERE phone = ? LIMIT 1',
+    `SELECT cs.last_sent_at
+     FROM customer_sends cs
+     LEFT JOIN messages m ON m.id = cs.last_message_id
+     WHERE cs.phone = ?
+       AND (
+         cs.last_message_id IS NULL
+         OR (
+           m.id IS NOT NULL
+           AND m.dry_run = 0
+           AND (m.error_reason IS NULL OR m.error_reason <> 'dry_run_simulated')
+         )
+       )
+     LIMIT 1`,
     [phone]
   );
   if (!rows.length) return { blocked: false, daysSince: null, lastSentAt: null };
@@ -41,6 +54,21 @@ async function customerCooldown(phone) {
     return { blocked: true, daysSince, lastSentAt: last, minDays: rt.dedupDays };
   }
   return { blocked: false, daysSince, lastSentAt: last };
+}
+
+/** Remove cooldown rows that were created only by dry-run simulated sends. */
+async function purgeDryRunCooldownBlocks() {
+  const [r] = await queryApp(
+    `DELETE cs FROM customer_sends cs
+     INNER JOIN messages m ON m.id = cs.last_message_id
+     WHERE m.dry_run = 1 OR m.error_reason = 'dry_run_simulated'`
+  );
+  const removed = r.affectedRows || 0;
+  if (removed) {
+    logger.warn({ removed }, 'purged customer_sends rows from dry-run simulations');
+    await audit('dry_run_cooldown_purged', `Removed ${removed} dry-run cooldown rows`);
+  }
+  return { removed };
 }
 
 async function ensureOfflineSyncObjectsTable() {
@@ -520,10 +548,12 @@ async function queueEligibleFromSheet(options = {}) {
         }
       }
 
-      // Already sent this campaign week — never queue again
+      // Already sent this campaign week (real WhatsApp only — dry_run does not count)
       const [sentWeek] = await queryApp(
         `SELECT id FROM messages
          WHERE phone = ? AND campaign_week = ? AND status = 'sent'
+           AND dry_run = 0
+           AND (error_reason IS NULL OR error_reason <> 'dry_run_simulated')
          LIMIT 1`,
         [row.phone, wk]
       );
@@ -772,6 +802,7 @@ async function listSheet(week = weekKey(), { limit = 100, offset = 0, status, q 
 async function clearSyncedCampaignData({ reason = 'settings_flash' } = {}) {
   const worker = require('../queue/worker');
   await worker.setPaused(true, 'synced_data_cleared');
+  await purgeDryRunCooldownBlocks();
 
   const count = async (sql, params = []) => {
     const [rows] = await queryApp(sql, params);
@@ -844,6 +875,7 @@ async function clearSyncedCampaignData({ reason = 'settings_flash' } = {}) {
 module.exports = {
   isOptedOut,
   customerCooldown,
+  purgeDryRunCooldownBlocks,
   syncOfflineSheet,
   queueEligibleFromSheet,
   manualSendToCustomer,

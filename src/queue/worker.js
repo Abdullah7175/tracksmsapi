@@ -189,8 +189,7 @@ async function processOne(msg) {
          WHERE id = ?`,
         [msg.id]
       );
-      await recordCustomerSend(msg.phone, msg.id, msg.object_imeis);
-      await markSheetSent(msg.id);
+      // Dry-run must NOT start the weekly cooldown or mark sheet "sent"
       await resetFailures();
       logger.info({ id: msg.id, phone: phoneMasked, dryRun: true }, 'message sent (simulated)');
       return;
