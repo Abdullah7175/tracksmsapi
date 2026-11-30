@@ -25,20 +25,16 @@ async function customerCooldown(phone) {
   const settings = require('../settings');
   const rt = settings.runtime();
   const minDays = Math.min(rt.dedupDays, Math.max(rt.minResendDays, 1));
-  // Only real WhatsApp sends block; dry_run_simulated never starts the timer
+  // Real WhatsApp only — ignore dry_run_simulated (never starts the week timer)
   const [rows] = await queryApp(
-    `SELECT cs.last_sent_at
-     FROM customer_sends cs
-     LEFT JOIN messages m ON m.id = cs.last_message_id
-     WHERE cs.phone = ?
-       AND (
-         cs.last_message_id IS NULL
-         OR (
-           m.id IS NOT NULL
-           AND m.dry_run = 0
-           AND (m.error_reason IS NULL OR m.error_reason <> 'dry_run_simulated')
-         )
-       )
+    `SELECT sent_at AS last_sent_at
+     FROM messages
+     WHERE phone = ?
+       AND status = 'sent'
+       AND dry_run = 0
+       AND (error_reason IS NULL OR error_reason <> 'dry_run_simulated')
+       AND sent_at IS NOT NULL
+     ORDER BY sent_at DESC
      LIMIT 1`,
     [phone]
   );
@@ -49,7 +45,6 @@ async function customerCooldown(phone) {
   if (daysSince < minDays) {
     return { blocked: true, daysSince, lastSentAt: last, minDays };
   }
-  // Also honor full dedup window
   if (daysSince < rt.dedupDays) {
     return { blocked: true, daysSince, lastSentAt: last, minDays: rt.dedupDays };
   }
@@ -165,6 +160,9 @@ function sheetRowUnchanged(existing, next) {
  * - Already queued/sent this week: never reopened / never re-SMS
  */
 async function syncOfflineSheet(options = {}) {
+  // Old dry-run runs wrote customer_sends and left sheet as cooldown_* — clear before rebuild
+  await purgeDryRunCooldownBlocks();
+
   const wk = options.weekKey || weekKey();
   const inventory = await getGpsInventoryCounts({ hours: options.hours });
   const {
