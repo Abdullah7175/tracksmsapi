@@ -509,27 +509,31 @@
 
     const cards = await Promise.all(
       accounts.map(async (a) => {
-        let qrHtml = `<div class="qr">State: ${a.state}</div>`;
-        if (!a.ready) {
+        let qrHtml = `<div class="qr">State: ${esc(a.state)}</div>`;
+        if (a.ready) {
+          qrHtml = `<div class="qr ok-box">Connected<br/><strong>${esc(a.pushName || '')}</strong><br/>${esc(a.phone || a.phoneMasked || '')}</div>`;
+        } else if (a.restoring || (a.hasStoredSession && !a.hasQr)) {
+          qrHtml = `<div class="qr restore-box">Restoring saved session…<br/><span class="soft">Usually 30–90 seconds after restart.<br/>No new QR needed if link is still valid.</span><br/><em>${esc(a.state)}</em></div>`;
+        } else if (!a.ready) {
           try {
             const q = await api(`/api/whatsapp/accounts/${a.id}/qr`);
             if (q.qr) qrHtml = `<div class="qr"><img alt="QR" src="${q.qr}" /></div>`;
+            else qrHtml = `<div class="qr">Waiting for QR…<br/>(${esc(a.state)})</div>`;
           } catch (_) {
-            qrHtml = `<div class="qr">Waiting for QR…<br/>(${a.state})</div>`;
+            qrHtml = `<div class="qr">Waiting for QR…<br/>(${esc(a.state)})</div>`;
           }
-        } else {
-          qrHtml = `<div class="qr">Connected<br/><strong>${a.pushName || ''}</strong><br/>${a.phoneMasked || a.phone || ''}</div>`;
         }
         return `
           <article class="wa-card" data-id="${a.id}">
-            <h4>${a.label}${a.isDefault ? ' · default' : ''}</h4>
+            <h4>${esc(a.label)}${a.isDefault ? ' · default' : ''}</h4>
             <div class="meta">
-              ${a.state} · ${a.ready ? 'ready' : 'not ready'}<br/>
-              ${a.phoneMasked || 'number pending'}
+              ${esc(a.state)} · ${a.ready ? 'ready' : a.restoring ? 'restoring' : 'not ready'}<br/>
+              ${esc(a.phone || a.phoneMasked || 'number pending')}
+              ${a.hasStoredSession ? '<br/><span class="soft">Saved session on disk</span>' : ''}
             </div>
             ${qrHtml}
             <div class="btns">
-              ${a.ready ? '' : `<button type="button" class="btn btn-secondary" data-act="reconnect" data-id="${a.id}">New QR</button>`}
+              ${a.ready ? '' : `<button type="button" class="btn btn-secondary" data-act="reconnect" data-id="${a.id}">${a.hasStoredSession ? 'Retry restore' : 'New QR'}</button>`}
               ${a.isDefault ? '' : `<button type="button" class="btn btn-ghost" data-act="default" data-id="${a.id}">Set default</button>`}
               <button type="button" class="btn btn-ghost" data-act="logout" data-id="${a.id}">Logout</button>
               <button type="button" class="btn btn-danger" data-act="delete" data-id="${a.id}">Remove</button>

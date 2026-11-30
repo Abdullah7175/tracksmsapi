@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Sora:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/styles.css?v=8" />
+  <link rel="stylesheet" href="/styles.css?v=9" />
 </head>
 <body>
   <!-- LOGIN (only view until authenticated) -->
@@ -174,7 +174,10 @@
             <header class="block-head">
               <div>
                 <h3>Connected numbers</h3>
-                <p class="hint">Scan QR on this page. Terminal QR is disabled.</p>
+                <p class="hint">
+                  Scan QR once. After project restart the saved session restores automatically (30–90s) — do not Logout unless you want a new QR.
+                  Use <code>pm2 restart tracksmsapi</code> (graceful) so the session files are kept.
+                </p>
               </div>
               <div class="inline-form">
                 <input id="wa-label" placeholder="Label e.g. Support SIM" />
@@ -336,6 +339,6 @@
     </div>
   </div>
 
-  <script src="/app.js?v=8"></script>
+  <script src="/app.js?v=9"></script>
 </body>
 </html>

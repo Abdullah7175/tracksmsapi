@@ -13,8 +13,10 @@ module.exports = {
       out_file: './logs/pm2-out.log',
       merge_logs: true,
       time: true,
-      kill_timeout: 30000,
-      listen_timeout: 10000,
+      // Allow Chromium to flush LocalAuth before kill (keeps WhatsApp linked across restarts)
+      kill_timeout: 60000,
+      listen_timeout: 20000,
+      wait_ready: false,
       shutdown_with_message: true,
     },
   ],

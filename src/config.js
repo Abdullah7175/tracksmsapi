@@ -1,7 +1,10 @@
 'use strict';
 
 require('dotenv').config();
+const path = require('path');
 const crypto = require('crypto');
+
+const PROJECT_ROOT = path.resolve(__dirname, '..');
 
 function envBool(name, def = false) {
   const v = process.env[name];
@@ -90,7 +93,11 @@ const config = {
   sheetSyncCron: process.env.SHEET_SYNC_CRON || '0 8,18,0 * * *',
   sheetAutoQueue: envBool('SHEET_AUTO_QUEUE', false),
 
-  waSessionPath: process.env.WA_SESSION_PATH || './.wwebjs_auth',
+  // Always absolute so pm2 restarts never lose LocalAuth under a different cwd
+  waSessionPath: path.isAbsolute(process.env.WA_SESSION_PATH || '')
+    ? process.env.WA_SESSION_PATH
+    : path.resolve(PROJECT_ROOT, process.env.WA_SESSION_PATH || '.wwebjs_auth'),
+  projectRoot: PROJECT_ROOT,
   puppeteerNoSandbox: envBool('PUPPETEER_NO_SANDBOX', false),
 };
 

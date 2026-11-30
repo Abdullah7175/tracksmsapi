@@ -13,6 +13,9 @@ const { maskPhone } = require('../utils/mask');
 /** @type {Map<string, SessionRuntime>} */
 const sessions = new Map();
 
+/** Set during app shutdown so we never re-init Chromium while exiting. */
+let shuttingDown = false;
+
 const listeners = {
   onReady: [],
   onDisconnected: [],
@@ -31,10 +34,25 @@ const listeners = {
  * @property {string|null} phone
  * @property {string|null} pushName
  * @property {boolean} isDefault
+ * @property {boolean} hasStoredSession
+ * @property {number} reconnectAttempt
+ * @property {ReturnType<typeof setTimeout>|null} reconnectTimer
  */
 
-function sessionDir(clientId) {
-  return path.resolve(config.waSessionPath, clientId);
+function authFolder(clientId) {
+  // LocalAuth stores under: {dataPath}/session-{clientId}
+  return path.resolve(config.waSessionPath, `session-${clientId}`);
+}
+
+function hasLocalAuth(clientId) {
+  const dir = authFolder(clientId);
+  try {
+    if (!fs.existsSync(dir)) return false;
+    const entries = fs.readdirSync(dir);
+    return entries.length > 0;
+  } catch (_) {
+    return false;
+  }
 }
 
 async function ensureAccountsTable() {
@@ -81,6 +99,7 @@ async function persist(rt, extra = {}) {
 }
 
 function publicSession(rt) {
+  const stored = rt.hasStoredSession || hasLocalAuth(rt.clientId);
   return {
     id: rt.id,
     clientId: rt.clientId,
@@ -88,6 +107,9 @@ function publicSession(rt) {
     state: rt.state,
     ready: rt.ready,
     hasQr: Boolean(rt.qrDataUrl),
+    hasStoredSession: stored,
+    restoring: !rt.ready && stored && !rt.qrDataUrl &&
+      ['initializing', 'restoring', 'authenticated', 'reconnecting'].includes(rt.state),
     lastQrAt: rt.lastQrAt,
     phone: rt.phone,
     phoneMasked: rt.phone ? maskPhone(rt.phone) : null,
@@ -113,7 +135,6 @@ function getQrDataUrl(idOrClientId) {
     const rt = getSession(idOrClientId);
     return rt?.qrDataUrl || null;
   }
-  // Prefer default session with QR, else any
   for (const rt of sessions.values()) {
     if (rt.isDefault && rt.qrDataUrl) return rt.qrDataUrl;
   }
@@ -137,6 +158,7 @@ function getState(idOrClientId) {
     state: def ? def.state : 'none',
     defaultId: def?.id || null,
     hasQr: Boolean(getQrDataUrl()),
+    sessionPath: config.waSessionPath,
   };
 }
 
@@ -144,7 +166,6 @@ function isReady() {
   return [...sessions.values()].some((s) => s.ready && s.state === 'ready');
 }
 
-/** Prefer default ready account; else any ready. */
 function getClient() {
   const rt = pickSendAccount();
   return rt ? rt.client : null;
@@ -156,13 +177,11 @@ function listReadyAccounts() {
 
 let rrIndex = 0;
 
-/** Round-robin among ready WhatsApp accounts (for multi-number sending). */
 function pickSendAccount() {
   const all = listReadyAccounts();
   if (!all.length) return null;
   const preferred = all.find((s) => s.isDefault);
   if (all.length === 1) return all[0];
-  // Prefer default first slot, then rotate
   const ordered = preferred ? [preferred, ...all.filter((s) => s.id !== preferred.id)] : all;
   const pick = ordered[rrIndex % ordered.length];
   rrIndex += 1;
@@ -218,14 +237,48 @@ async function handleIncoming(msg) {
   } catch (_) {}
 }
 
+function clearReconnectTimer(rt) {
+  if (rt.reconnectTimer) {
+    clearTimeout(rt.reconnectTimer);
+    rt.reconnectTimer = null;
+  }
+}
+
+function scheduleReconnect(rt, reason) {
+  if (shuttingDown) return;
+  clearReconnectTimer(rt);
+  rt.reconnectAttempt = (rt.reconnectAttempt || 0) + 1;
+  const delay = Math.min(60000, 8000 * rt.reconnectAttempt);
+  rt.state = 'reconnecting';
+  persist(rt, { error: String(reason || 'reconnect') }).catch(() => {});
+  logger.info(
+    { account: rt.label, attempt: rt.reconnectAttempt, delayMs: delay },
+    'scheduling WhatsApp restore (saved session — no QR if still valid)'
+  );
+  rt.reconnectTimer = setTimeout(() => {
+    rt.reconnectTimer = null;
+    if (shuttingDown) return;
+    reconnectAccount(rt.id).catch((err) => {
+      logger.error({ err: err.message, account: rt.label }, 'scheduled restore failed');
+    });
+  }, delay);
+}
+
 function wireClient(rt) {
   const client = rt.client;
   if (!client) return;
 
+  client.on('loading_screen', (percent, message) => {
+    rt.state = 'restoring';
+    logger.info({ account: rt.label, percent, message }, 'WhatsApp loading (restoring session)');
+  });
+
   client.on('qr', async (qr) => {
+    // If we had a stored session and still get QR, auth was invalidated
     rt.lastQrAt = new Date();
     rt.state = 'qr';
     rt.ready = false;
+    rt.hasStoredSession = false;
     try {
       rt.qrDataUrl = await qrcode.toDataURL(qr);
       if (settings.get('print_qr_terminal')) {
@@ -245,14 +298,18 @@ function wireClient(rt) {
   client.on('authenticated', async () => {
     rt.qrDataUrl = null;
     rt.state = 'authenticated';
+    rt.hasStoredSession = true;
     await persist(rt);
-    logger.info({ account: rt.label }, 'WhatsApp authenticated');
+    logger.info({ account: rt.label }, 'WhatsApp authenticated (session OK)');
   });
 
   client.on('ready', async () => {
+    clearReconnectTimer(rt);
+    rt.reconnectAttempt = 0;
     rt.qrDataUrl = null;
     rt.state = 'ready';
     rt.ready = true;
+    rt.hasStoredSession = true;
     try {
       const info = client.info || {};
       rt.phone = info.wid?.user ? String(info.wid.user) : rt.phone;
@@ -274,6 +331,7 @@ function wireClient(rt) {
   client.on('auth_failure', async (msg) => {
     rt.ready = false;
     rt.state = 'auth_failure';
+    rt.hasStoredSession = hasLocalAuth(rt.clientId);
     await persist(rt, { error: String(msg) });
     logger.error({ account: rt.label, msg }, 'auth_failure');
     emitDisconnected(rt, 'auth_failure');
@@ -284,16 +342,11 @@ function wireClient(rt) {
     rt.qrDataUrl = null;
     rt.state = 'disconnected';
     await persist(rt, { error: String(reason) });
-    logger.warn({ account: rt.label, reason }, 'WhatsApp disconnected');
+    logger.warn({ account: rt.label, reason, shuttingDown }, 'WhatsApp disconnected');
     emitDisconnected(rt, reason);
-    // Soft reconnect after delay if still registered
-    setTimeout(() => {
-      const cur = sessions.get(rt.clientId);
-      if (!cur || !cur.client || cur.state === 'destroyed') return;
-      cur.client.initialize().catch((err) => {
-        logger.error({ err: err.message, account: cur.label }, 're-init failed');
-      });
-    }, 15000);
+    if (shuttingDown) return;
+    // Keep LocalAuth on disk; restore automatically (no logout)
+    scheduleReconnect(rt, reason);
   });
 
   client.on('message', async (msg) => {
@@ -306,28 +359,60 @@ function wireClient(rt) {
 }
 
 async function startClient(rt) {
-  if (rt.client) {
-    return rt;
-  }
+  if (shuttingDown) return rt;
+  if (rt.client) return rt;
 
-  const dataPath = sessionDir(rt.clientId);
-  fs.mkdirSync(dataPath, { recursive: true });
+  clearReconnectTimer(rt);
+  fs.mkdirSync(path.resolve(config.waSessionPath), { recursive: true });
 
-  const puppeteerArgs = ['--disable-setuid-sandbox', '--disable-dev-shm-usage'];
-  if (config.puppeteerNoSandbox) puppeteerArgs.unshift('--no-sandbox');
-
-  rt.state = 'initializing';
+  const stored = hasLocalAuth(rt.clientId);
+  rt.hasStoredSession = stored;
+  rt.state = stored ? 'restoring' : 'initializing';
   rt.ready = false;
+  rt.qrDataUrl = null;
   await persist(rt);
+
+  logger.info(
+    {
+      account: rt.label,
+      clientId: rt.clientId,
+      sessionPath: config.waSessionPath,
+      hasStoredSession: stored,
+    },
+    stored
+      ? 'Restoring WhatsApp from saved session (may take 30–90s, no QR if valid)'
+      : 'Starting WhatsApp — scan QR in portal'
+  );
+
+  const puppeteerArgs = [
+    '--disable-setuid-sandbox',
+    '--disable-dev-shm-usage',
+    '--disable-gpu',
+    '--no-first-run',
+    '--no-default-browser-check',
+    '--disable-extensions',
+    '--disable-background-networking',
+    '--disable-sync',
+    '--mute-audio',
+  ];
+  if (config.puppeteerNoSandbox) puppeteerArgs.unshift('--no-sandbox');
 
   const client = new Client({
     authStrategy: new LocalAuth({
       clientId: rt.clientId,
       dataPath: path.resolve(config.waSessionPath),
     }),
+    restartOnAuthFail: false,
+    takeoverOnConflict: true,
+    takeoverTimeoutMs: 0,
     puppeteer: {
       headless: true,
       args: puppeteerArgs,
+      timeout: 120000,
+    },
+    // Speeds up boot after first download of WA web assets
+    webVersionCache: {
+      type: 'local',
     },
   });
 
@@ -335,9 +420,12 @@ async function startClient(rt) {
   wireClient(rt);
 
   client.initialize().catch(async (err) => {
+    if (shuttingDown) return;
     logger.error({ err: err.message, account: rt.label }, 'initialize failed');
     rt.state = 'error';
+    rt.client = null;
     await persist(rt, { error: err.message });
+    scheduleReconnect(rt, err.message);
   });
 
   return rt;
@@ -382,6 +470,9 @@ async function createAccount({ label, setDefault = false } = {}) {
     phone: null,
     pushName: null,
     isDefault: Boolean(makeDefault),
+    hasStoredSession: false,
+    reconnectAttempt: 0,
+    reconnectTimer: null,
   };
   sessions.set(clientId, rt);
   await startClient(rt);
@@ -401,6 +492,7 @@ async function setDefaultAccount(id) {
 async function logoutAccount(id) {
   const rt = getSession(id);
   if (!rt) throw Object.assign(new Error('not_found'), { status: 404 });
+  clearReconnectTimer(rt);
   try {
     if (rt.client) {
       try {
@@ -417,31 +509,33 @@ async function logoutAccount(id) {
     rt.state = 'logged_out';
     rt.phone = null;
     rt.pushName = null;
+    rt.hasStoredSession = false;
     await persist(rt, { error: null, phone: null, pushName: null });
   }
-  // Remove LocalAuth folder so next start needs fresh QR
+  // Only Logout removes LocalAuth — restart alone must keep it
   try {
-    fs.rmSync(path.resolve(config.waSessionPath, `session-${rt.clientId}`), {
-      recursive: true,
-      force: true,
-    });
+    fs.rmSync(authFolder(rt.clientId), { recursive: true, force: true });
   } catch (_) {}
   await audit('wa_logout', `Logged out ${rt.label}`, { meta: { id: rt.id } });
   return publicSession(rt);
 }
 
 async function reconnectAccount(id) {
+  if (shuttingDown) return null;
   const rt = getSession(id);
   if (!rt) throw Object.assign(new Error('not_found'), { status: 404 });
+  clearReconnectTimer(rt);
   if (rt.client) {
     try {
+      // destroy keeps LocalAuth files; do NOT logout
       await rt.client.destroy();
     } catch (_) {}
     rt.client = null;
   }
   rt.ready = false;
   rt.qrDataUrl = null;
-  rt.state = 'reconnecting';
+  rt.hasStoredSession = hasLocalAuth(rt.clientId);
+  rt.state = rt.hasStoredSession ? 'restoring' : 'reconnecting';
   await startClient(rt);
   return publicSession(rt);
 }
@@ -473,17 +567,23 @@ async function loadAccountsFromDb() {
       phone: row.phone,
       pushName: row.push_name,
       isDefault: Boolean(row.is_default),
+      hasStoredSession: hasLocalAuth(row.client_id),
+      reconnectAttempt: 0,
+      reconnectTimer: null,
     });
   }
   return rows;
 }
 
 /**
- * Boot: restore saved sessions (no terminal QR). Does not create a session
- * automatically — user adds from portal.
+ * Boot: restore saved LocalAuth sessions (no new QR if session files exist).
  */
 async function initWhatsApp() {
+  shuttingDown = false;
   await ensureAccountsTable();
+  fs.mkdirSync(path.resolve(config.waSessionPath), { recursive: true });
+  logger.info({ sessionPath: config.waSessionPath }, 'WhatsApp session store');
+
   const rows = await loadAccountsFromDb();
   if (!settings.get('wa_auto_restore')) {
     logger.info('WA auto-restore disabled — connect from portal');
@@ -501,16 +601,23 @@ async function initWhatsApp() {
 }
 
 async function destroyClient() {
+  shuttingDown = true;
   for (const rt of sessions.values()) {
+    clearReconnectTimer(rt);
     if (!rt.client) continue;
     try {
+      // Important: destroy() only — keeps LocalAuth so next boot restores without QR
       await rt.client.destroy();
     } catch (err) {
       logger.warn({ err: err.message, account: rt.label }, 'destroy error');
     }
     rt.client = null;
     rt.ready = false;
-    rt.state = 'destroyed';
+    rt.state = 'stopped';
+    rt.hasStoredSession = hasLocalAuth(rt.clientId);
+    try {
+      await persist(rt);
+    } catch (_) {}
   }
 }
 

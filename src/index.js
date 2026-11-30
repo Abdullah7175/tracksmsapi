@@ -186,8 +186,11 @@ async function shutdown(signal) {
     await stopWorker();
   } catch (_) {}
   try {
+    // destroy() keeps LocalAuth on disk — next start restores without QR
     await destroyClient();
   } catch (_) {}
+  // Brief pause so Chromium finishes writing session files
+  await new Promise((r) => setTimeout(r, 1500));
   try {
     await closePools();
   } catch (_) {}
