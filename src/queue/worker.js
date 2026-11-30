@@ -77,6 +77,42 @@ async function markSheetSent(messageId) {
   );
 }
 
+function withTimeout(promise, ms, label) {
+  let timer;
+  return Promise.race([
+    promise.finally(() => clearTimeout(timer)),
+    new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error(`${label}_timeout_${ms}ms`)), ms);
+    }),
+  ]);
+}
+
+async function reclaimStuckSending() {
+  const [r] = await queryApp(
+    `UPDATE messages SET status = 'pending',
+       error_reason = 'reclaimed_stuck_sending',
+       attempts = GREATEST(0, attempts - 1)
+     WHERE status = 'sending'
+       AND updated_at < DATE_SUB(NOW(), INTERVAL 5 MINUTE)`
+  );
+  if (r.affectedRows) {
+    logger.warn({ count: r.affectedRows }, 'reclaimed stuck sending messages');
+  }
+}
+
+/** When Dry Run is OFF, clear dry_run on pending so LIVE actually sends. */
+async function clearDryRunOnPendingIfLive() {
+  const rt = settings.runtime();
+  if (rt.dryRun) return;
+  const [r] = await queryApp(
+    `UPDATE messages SET dry_run = 0
+     WHERE status IN ('pending','sending') AND dry_run = 1`
+  );
+  if (r.affectedRows) {
+    logger.info({ count: r.affectedRows }, 'cleared dry_run flag on pending (LIVE mode)');
+  }
+}
+
 async function pickNextMessage() {
   const [rows] = await queryApp(
     `SELECT * FROM messages
@@ -90,12 +126,16 @@ async function pickNextMessage() {
 
 async function processOne(msg) {
   const phoneMasked = maskPhone(msg.phone);
+  const rt = settings.runtime();
+  // LIVE setting wins — old queue rows tagged dry_run must still send for real
+  const simulate = Boolean(rt.dryRun);
 
   // Claim
   const [claim] = await queryApp(
-    `UPDATE messages SET status = 'sending', attempts = attempts + 1, updated_at = NOW()
+    `UPDATE messages SET status = 'sending', attempts = attempts + 1, updated_at = NOW(),
+       dry_run = ?
      WHERE id = ? AND status = 'pending'`,
-    [msg.id]
+    [simulate ? 1 : 0, msg.id]
   );
   if (claim.affectedRows !== 1) return;
 
@@ -107,8 +147,6 @@ async function processOne(msg) {
     return;
   }
 
-  const rt = settings.runtime();
-
   // Dedup: recent send unless force
   if (!msg.force_send) {
     const minDays = rt.dedupDays;
@@ -116,6 +154,7 @@ async function processOne(msg) {
       `SELECT id FROM messages
        WHERE phone = ? AND status = 'sent' AND id <> ?
          AND sent_at >= DATE_SUB(NOW(), INTERVAL ? DAY)
+         AND (error_reason IS NULL OR error_reason <> 'dry_run_simulated')
        LIMIT 1`,
       [msg.phone, msg.id, minDays]
     );
@@ -128,10 +167,9 @@ async function processOne(msg) {
     }
   }
 
-  const account = (!rt.dryRun && !msg.dry_run) ? pickSendAccount() : null;
+  const account = !simulate ? pickSendAccount() : null;
   const quota = await reserveSendSlot(account ? account.id : null);
   if (!quota.ok) {
-    // Put back to pending — daily cap reached
     await queryApp(
       `UPDATE messages SET status = 'pending', attempts = GREATEST(0, attempts - 1),
          error_reason = 'daily_limit_reached' WHERE id = ?`,
@@ -139,13 +177,12 @@ async function processOne(msg) {
     );
     logger.warn({ quota }, 'daily limit reached — worker idle until tomorrow');
     await audit('daily_limit', `Daily limit ${quota.limit} reached`, { level: 'warn' });
-    // Sleep until next tick; scheduler will resume next day
     await sleep(60_000);
     return;
   }
 
   try {
-    if (rt.dryRun || msg.dry_run) {
+    if (simulate) {
       await sleep(randomInt(500, 1500));
       await queryApp(
         `UPDATE messages SET status = 'sent', sent_at = NOW(), error_reason = 'dry_run_simulated', dry_run = 1
@@ -166,7 +203,8 @@ async function processOne(msg) {
            error_reason = 'wa_not_ready' WHERE id = ?`,
         [msg.id]
       );
-      await setPaused(true, 'whatsapp_not_ready');
+      logger.warn({ id: msg.id }, 'WhatsApp not ready — will retry (not pausing worker)');
+      await sleep(15_000);
       return;
     }
 
@@ -184,9 +222,20 @@ async function processOne(msg) {
 
     let numberId = null;
     try {
-      numberId = await wa.getNumberId(jid);
-    } catch (_) {
+      numberId = await withTimeout(wa.getNumberId(jid), 45000, 'getNumberId');
+    } catch (err) {
+      logger.warn({ id: msg.id, phone: phoneMasked, err: err.message }, 'getNumberId failed');
       numberId = null;
+      if (String(err.message).includes('timeout')) {
+        await releaseSendSlot(quota.dayKey);
+        await queryApp(
+          `UPDATE messages SET status = 'pending', error_reason = ?,
+             next_attempt_at = DATE_ADD(NOW(), INTERVAL 2 MINUTE) WHERE id = ?`,
+          [String(err.message).slice(0, 250), msg.id]
+        );
+        await bumpFailures();
+        return;
+      }
     }
     if (!numberId) {
       await releaseSendSlot(quota.dayKey);
@@ -199,25 +248,37 @@ async function processOne(msg) {
     }
 
     const chatId = numberId._serialized || jid;
-    const chat = await wa.getChatById(chatId);
-    const typingSec = randomInt(rt.typingMinSec, rt.typingMaxSec);
+    let chat = null;
     try {
-      await chat.sendStateTyping();
+      chat = await withTimeout(wa.getChatById(chatId), 30000, 'getChatById');
     } catch (_) {
-      /* ignore */
+      chat = null;
     }
-    await sleep(typingSec * 1000);
+    const typingSec = randomInt(rt.typingMinSec, rt.typingMaxSec);
+    if (chat) {
+      try {
+        await chat.sendStateTyping();
+      } catch (_) {
+        /* ignore */
+      }
+      await sleep(typingSec * 1000);
+    } else {
+      await sleep(Math.min(typingSec, 2) * 1000);
+    }
 
-    await wa.sendMessage(chatId, msg.text);
+    await withTimeout(wa.sendMessage(chatId, msg.text), 60000, 'sendMessage');
 
     await queryApp(
-      `UPDATE messages SET status = 'sent', sent_at = NOW(), error_reason = NULL WHERE id = ?`,
+      `UPDATE messages SET status = 'sent', sent_at = NOW(), error_reason = NULL, dry_run = 0 WHERE id = ?`,
       [msg.id]
     );
     await recordCustomerSend(msg.phone, msg.id, msg.object_imeis);
     await markSheetSent(msg.id);
     await resetFailures();
-    logger.info({ id: msg.id, phone: phoneMasked }, 'message sent');
+    logger.info(
+      { id: msg.id, phone: phoneMasked, account: account.label, quotaSent: quota.sent },
+      'message sent'
+    );
     await audit('message_sent', `sent #${msg.id}`, { phoneMasked });
   } catch (err) {
     await releaseSendSlot(quota.dayKey);
@@ -276,10 +337,22 @@ async function tick() {
   busy = true;
   try {
     const rt = settings.runtime();
-    const st = await getWorkerState();
-    if (st.paused) return;
+    await reclaimStuckSending();
+    await clearDryRunOnPendingIfLive();
 
-    if (!rt.dryRun && !isReady()) return;
+    const st = await getWorkerState();
+    if (st.paused) {
+      return;
+    }
+
+    if (!rt.dryRun && !isReady()) {
+      const now = Date.now();
+      if (now - lastWindowLogAt > 60_000) {
+        lastWindowLogAt = now;
+        logger.warn('worker waiting — WhatsApp not ready');
+      }
+      return;
+    }
 
     if (!isWithinSendingWindow()) {
       const now = Date.now();
@@ -294,11 +367,22 @@ async function tick() {
     }
 
     const quota = await getQuotaStatus();
-    if (quota.remaining <= 0) return;
+    if (quota.remaining <= 0) {
+      const now = Date.now();
+      if (now - lastWindowLogAt > 5 * 60 * 1000) {
+        lastWindowLogAt = now;
+        logger.warn({ quota }, 'daily quota exhausted — waiting');
+      }
+      return;
+    }
 
     const msg = await pickNextMessage();
     if (!msg) return;
 
+    logger.info(
+      { id: msg.id, phone: maskPhone(msg.phone), dryRun: rt.dryRun, remaining: quota.remaining },
+      'worker processing message'
+    );
     await processOne(msg);
 
     // Inter-message delay
@@ -317,6 +401,8 @@ function startWorker() {
   running = true;
   stopping = false;
   logger.info({ dryRun: settings.runtime().dryRun }, 'queue worker started');
+  // Kick immediately, then every 3s
+  tick().catch(() => {});
   loopTimer = setInterval(() => {
     tick().catch(() => {});
   }, 3000);
