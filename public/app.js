@@ -738,9 +738,14 @@
             weight: Number(card.querySelector('[data-field="weight"]').value) || 1,
           }),
         });
-        await loadTemplates();
+        await previewCard(card);
+        const note = document.createElement('span');
+        note.className = 'badge-soft ok';
+        note.textContent = 'Saved';
+        btn.replaceWith(note);
+        setTimeout(() => loadTemplates().catch(alert), 600);
       } catch (err) {
-        alert(err.message);
+        alert(err.message || 'Save failed');
       }
     }
   });

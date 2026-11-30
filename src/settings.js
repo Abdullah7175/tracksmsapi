@@ -39,6 +39,13 @@ const DEFINITIONS = [
     description: 'ur = Urdu templates, en = English templates (use Templates page switch)',
     def: () => 'ur',
   },
+  {
+    key: 'templates_pack_version',
+    type: 'number',
+    label: 'Templates pack version',
+    description: 'Internal — stock template rewrite version (do not edit)',
+    def: () => 0,
+  },
   { key: 'circuit_breaker_failures', type: 'number', label: 'Circuit breaker failures', def: () => config.circuitBreakerFailures },
   {
     key: 'sheet_sync_cron',

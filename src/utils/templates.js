@@ -5,19 +5,22 @@ const { config } = require('../config');
 
 const HELPLINES = '03112964699, 02134330888, 02134330887';
 
-/** 5 Urdu variants — same structure, slight wording differences */
+/** Bump when shipping a one-time rewrite of stock ur_/en_ bodies. */
+const TEMPLATES_PACK_VERSION = 3;
+
+/** 5 Urdu variants — respectful wording (معزز صارف), no گاہک */
 const URDU_TEMPLATES = [
   {
     name: 'ur_v1',
     body: [
-      'آپ کی وہیکل {{objects}} میں نصب شدہ ٹریکر سے ہمارا رابطہ منقطع ہو گیا ہے۔',
+      'معزز صارف، آپ کی وہیکل {{objects}} میں نصب شدہ ٹریکر سے ہمارا رابطہ منقطع ہو گیا ہے۔',
       '',
-      'آپ سے درخواست ہے کہ اپنے ٹریکر کو فعال کرنے کے لیے فوری طور پر ہماری ہیلپ لائن پر رابطہ کریں۔',
+      'آپ سے گزارش ہے کہ اپنے ٹریکر کو فعال کرنے کے لیے فوری طور پر ہماری ہیلپ لائن پر رابطہ فرمائیں۔',
       '',
       HELPLINES,
       '',
-      'کسی بھی ناگہانی صورتِ حال کی صورت میں کمپنی ذمہ دار نہیں ہو گی۔',
-      'آپ کے سالانہ ٹریکر چارجز بھی بقایا ہیں۔ وہ بھی جلد از جلد ادا کریں۔',
+      'کسی بھی ناگہانی صورتِ حال میں کمپنی ذمہ دار نہیں ہو گی۔',
+      'آپ کے سالانہ ٹریکر چارجز بھی بقایا ہوں تو براہِ کرم جلد از جلد ادا فرما دیں۔',
       '',
       'آپ کے تعاون کا شکریہ',
     ].join('\n'),
@@ -25,7 +28,7 @@ const URDU_TEMPLATES = [
   {
     name: 'ur_v2',
     body: [
-      'محترم گاہک، آپ کی گاڑی {{objects}} کے GPS ٹریکر سے ہمارا کنکشن ختم ہو چکا ہے۔',
+      'محترم صارف، آپ کی گاڑی {{objects}} کے GPS ٹریکر سے ہمارا کنکشن ختم ہو چکا ہے۔',
       '',
       'براہِ کرم ٹریکر دوبارہ فعال کرانے کے لیے فوری ہماری ہیلپ لائن پر رابطہ فرمائیں۔',
       '',
@@ -40,14 +43,14 @@ const URDU_TEMPLATES = [
   {
     name: 'ur_v3',
     body: [
-      'اطلاع: وہیکل {{objects}} میں نصب ٹریکر آف لائن ہے اور ہمارا رابطہ منقطع ہے۔',
+      'معزز صارف، اطلاع: وہیکل {{objects}} میں نصب ٹریکر آف لائن ہے اور ہمارا رابطہ منقطع ہے۔',
       '',
-      'ٹریکر فعال کرنے کے لیے فوری طور پر ہیلپ لائن پر کال کریں۔',
+      'ٹریکر فعال کرنے کے لیے فوری طور پر ہیلپ لائن پر کال فرمائیں۔',
       '',
       HELPLINES,
       '',
       'ناگہانی صورتِ حال میں کمپنی ذمہ دار نہیں ہو گی۔',
-      'آپ کے سالانہ ٹریکر چارجز بھی بقایا ہو سکتے ہیں — جلد ادا فرمائیں۔',
+      'آپ کے سالانہ ٹریکر چارجز بھی بقایا ہو سکتے ہیں — براہِ کرم جلد ادا فرمائیں۔',
       '',
       'آپ کے تعاون کا شکریہ',
     ].join('\n'),
@@ -55,14 +58,14 @@ const URDU_TEMPLATES = [
   {
     name: 'ur_v4',
     body: [
-      'آپ کی وہیکل {{objects}} کے ٹریکر سے سگنل موصول نہیں ہو رہا اور رابطہ منقطع ہو گیا ہے۔',
+      'محترم صارف، آپ کی وہیکل {{objects}} کے ٹریکر سے سگنل موصول نہیں ہو رہا اور رابطہ منقطع ہو گیا ہے۔',
       '',
-      'درخواست ہے کہ ٹریکر چیک / فعال کرانے کے لیے ہماری ہیلپ لائن سے رابطہ کریں۔',
+      'گزارش ہے کہ ٹریکر چیک / فعال کرانے کے لیے ہماری ہیلپ لائن سے رابطہ فرمائیں۔',
       '',
       HELPLINES,
       '',
       'کسی بھی ناگہانی صورتحال میں کمپنی ذمہ دار نہیں ہو گی۔',
-      'سالانہ ٹریکر چارجز بقایا ہوں تو جلد از جلد کلیئر کریں۔',
+      'سالانہ ٹریکر چارجز بقایا ہوں تو براہِ کرم جلد از جلد کلیئر فرما دیں۔',
       '',
       'آپ کے تعاون کا شکریہ',
     ].join('\n'),
@@ -70,14 +73,14 @@ const URDU_TEMPLATES = [
   {
     name: 'ur_v5',
     body: [
-      'خدمتِ گاہک: {{objects}} میں نصب شدہ ٹریکر سے ہمارا رابطہ کٹ چکا ہے۔',
+      'معزز صارف، {{objects}} میں نصب شدہ ٹریکر سے ہمارا رابطہ کٹ چکا ہے۔',
       '',
-      'اپنے ٹریکر کو فعال کرنے کے لیے فوری ہماری ہیلپ لائن پر رابطہ کیجیے۔',
+      'اپنے ٹریکر کو فعال کرنے کے لیے فوری ہماری ہیلپ لائن پر رابطہ فرمائیں۔',
       '',
       HELPLINES,
       '',
       'کسی بھی ناگہانی صورتِ حال میں کمپنی ذمہ دار نہیں ہو گی۔',
-      'آپ کے سالانہ ٹریکر چارجز بھی بقایا ہیں؛ براہِ کرم جلد ادا کریں۔',
+      'آپ کے سالانہ ٹریکر چارجز بھی بقایا ہیں؛ براہِ کرم جلد ادا فرمائیں۔',
       '',
       'آپ کے تعاون کا شکریہ',
     ].join('\n'),
@@ -197,29 +200,31 @@ async function ensureTemplateSchema() {
 }
 
 /**
- * Ensure bilingual pack exists. Replaces legacy offline_v* if still present
- * and missing ur/en packs.
+ * Ensure bilingual pack exists.
+ * IMPORTANT: never overwrite an existing template body on every page load
+ * (that was wiping portal Save edits). One-time pack upgrades use TEMPLATES_PACK_VERSION.
  */
 async function ensureDefaultTemplates() {
   await ensureTemplateSchema();
+  const settings = require('../settings');
 
   for (const t of DEFAULT_TEMPLATES) {
     const [existing] = await queryApp(
       'SELECT id FROM message_templates WHERE name = ? LIMIT 1',
       [t.name]
     );
-    if (existing.length) {
-      await queryApp(
-        'UPDATE message_templates SET body = ?, lang = ? WHERE id = ?',
-        [t.body, t.lang, existing[0].id]
-      );
-    } else {
-      // New Urdu pack starts active; English inactive until user switches lang
+    if (!existing.length) {
       const active = t.lang === 'ur' ? 1 : 0;
       await queryApp(
         'INSERT INTO message_templates (name, body, lang, active, weight) VALUES (?, ?, ?, ?, 1)',
         [t.name, t.body, t.lang, active]
       );
+    } else {
+      // Keep lang column in sync only — do not touch body
+      await queryApp('UPDATE message_templates SET lang = ? WHERE id = ? AND (lang IS NULL OR lang = \'\')', [
+        t.lang,
+        existing[0].id,
+      ]);
     }
   }
 
@@ -228,6 +233,18 @@ async function ensureDefaultTemplates() {
     `UPDATE message_templates SET active = 0
      WHERE name LIKE 'offline_v%' AND name NOT LIKE 'ur_%' AND name NOT LIKE 'en_%'`
   );
+
+  // One-time respectful Urdu pack (fixes گاہک → معزز/محترم صارف)
+  const packVer = Number(settings.get('templates_pack_version') || 0);
+  if (packVer < TEMPLATES_PACK_VERSION) {
+    for (const t of DEFAULT_TEMPLATES) {
+      await queryApp(
+        'UPDATE message_templates SET body = ?, lang = ? WHERE name = ?',
+        [t.body, t.lang, t.name]
+      );
+    }
+    await settings.setMany({ templates_pack_version: TEMPLATES_PACK_VERSION });
+  }
 
   // Align active flags with message_lang setting
   await applyLanguageActiveFlags();
