@@ -282,17 +282,50 @@ async function syncOfflineSheet(options = {}) {
     }
   }
 
+  // Drop open sheet rows for phones that no longer have any non-Rem offline objects
+  // (keeps queued/sent history for the week).
+  const activePhones = groups.map((g) => g.phone);
+  let removedSheet = 0;
+  if (activePhones.length) {
+    const [del] = await queryApp(
+      `DELETE FROM offline_sheet
+       WHERE week_key = ? AND status IN ('open','blocked','skipped')
+         AND phone NOT IN (${activePhones.map(() => '?').join(',')})`,
+      [wk, ...activePhones]
+    );
+    removedSheet = del.affectedRows || 0;
+  } else {
+    const [del] = await queryApp(
+      `DELETE FROM offline_sheet
+       WHERE week_key = ? AND status IN ('open','blocked','skipped')`,
+      [wk]
+    );
+    removedSheet = del.affectedRows || 0;
+  }
+
+  // Also strip any leftover Rem-named rows from object snapshot (safety)
+  try {
+    await queryApp(
+      `DELETE FROM offline_sync_objects
+       WHERE week_key = ?
+         AND name REGEXP '(^|[^A-Za-z0-9])[Rr][Ee][Mm]([^A-Za-z0-9]|$)'`,
+      [wk]
+    );
+  } catch (_) {}
+
   await audit('sheet_sync', `Synced offline sheet ${wk}`, {
     meta: {
       weekKey: wk,
       customers: groups.length,
       objectsSmsReady: ready.length,
       invalidPhones: offlineStats.invalidPhones,
+      skippedRem: offlineStats.skippedRem,
       inventory,
       inserted,
       updated,
       unchanged,
       blocked,
+      removedSheet,
     },
   });
 
@@ -375,10 +408,12 @@ async function syncOfflineSheet(options = {}) {
     totalObjects: inventory.totalObjects,
     offlineObjects: inventory.offlineObjects,
     invalidPhones: offlineStats.invalidPhones,
+    skippedRem: offlineStats.skippedRem || 0,
     inserted,
     updated,
     unchanged,
     blocked,
+    removedSheet,
   };
 }
 

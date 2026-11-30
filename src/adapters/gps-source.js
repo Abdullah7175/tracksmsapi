@@ -16,6 +16,19 @@ const { config } = require('../config');
 const { normalizePhone } = require('../utils/phone');
 const logger = require('../utils/logger');
 
+/**
+ * Skip removed/old trackers named with whole-word "Rem"
+ * e.g. "Rem (KU-8374)", "T.L Rem (C-0445)", "( Rem )".
+ * Does NOT skip names where "rem" is only part of another word (Premium, Remote…).
+ */
+function isRemovedTrackerName(name) {
+  return /(^|[^A-Za-z0-9])Rem([^A-Za-z0-9]|$)/i.test(String(name || ''));
+}
+
+/** SQL fragment: exclude Rem whole-word names (MariaDB REGEXP). */
+const SQL_NOT_REM_NAME =
+  "AND NOT (o.name REGEXP '(^|[^A-Za-z0-9])[Rr][Ee][Mm]([^A-Za-z0-9]|$)')";
+
 /** Prefer Transport model; if empty/invalid, try VIN / sim for a PK mobile. */
 function resolvePhoneFields(r) {
   const candidates = [
@@ -107,6 +120,7 @@ async function getOfflineObjects(options = {}) {
        TIMESTAMPDIFF(SECOND, o.dt_server, UTC_TIMESTAMP()) AS offline_seconds
      FROM gs_objects o
      WHERE o.active = 'true'
+       ${SQL_NOT_REM_NAME}
        AND (
          o.dt_server IS NULL
          OR CAST(o.dt_server AS CHAR) = '0000-00-00 00:00:00'
@@ -120,8 +134,14 @@ async function getOfflineObjects(options = {}) {
   const ready = [];
   const invalid = [];
   const noPhone = [];
+  let skippedRem = 0;
 
   for (const r of rows) {
+    // Belt-and-suspenders (SQL already filters Rem)
+    if (isRemovedTrackerName(r.name)) {
+      skippedRem += 1;
+      continue;
+    }
     const obj = mapRow(r, seconds);
     objects.push(obj);
     if (obj.phoneStatus === 'ready') ready.push(obj);
@@ -135,6 +155,7 @@ async function getOfflineObjects(options = {}) {
       ready: ready.length,
       invalid: invalid.length,
       noPhone: noPhone.length,
+      skippedRem,
       hours,
     },
     'gps offline objects fetched'
@@ -151,6 +172,7 @@ async function getOfflineObjects(options = {}) {
       offlineSmsReady: ready.length,
       invalidPhones: invalid.length,
       noPhone: noPhone.length,
+      skippedRem,
       hours,
     },
   };
@@ -171,6 +193,7 @@ async function getGpsInventoryCounts(options = {}) {
   const [[{ offline }]] = await queryGps(
     `SELECT COUNT(*) AS offline FROM gs_objects o
      WHERE o.active = 'true'
+       ${SQL_NOT_REM_NAME}
        AND (
          o.dt_server IS NULL
          OR CAST(o.dt_server AS CHAR) = '0000-00-00 00:00:00'
@@ -224,4 +247,5 @@ module.exports = {
   getOfflineObjects,
   getGpsInventoryCounts,
   groupByCustomer,
+  isRemovedTrackerName,
 };
