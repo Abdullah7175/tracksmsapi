@@ -89,10 +89,14 @@ async function persistObjectSnapshot(week, objects) {
         obj.imei,
         obj.name,
         obj.plate || null,
-        obj.phoneRaw || null,
+        obj.phoneRaw || null, // Transport model only (may be empty)
         obj.phone || null,
         obj.phoneStatus,
-        obj.skipReason,
+        obj.skipReason
+          ? obj.skipReason
+          : obj.phoneSource && String(obj.phoneSource).startsWith('vin')
+            ? `phone_from_${obj.phoneSource}`
+            : obj.skipReason,
         dt,
         obj.offlineHours
       );

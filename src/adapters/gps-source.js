@@ -29,44 +29,74 @@ function isRemovedTrackerName(name) {
 const SQL_NOT_REM_NAME =
   "AND NOT (o.name REGEXP '(^|[^A-Za-z0-9])[Rr][Ee][Mm]([^A-Za-z0-9]|$)')";
 
-/** Prefer Transport model; if empty/invalid, try VIN / sim for a PK mobile. */
+/**
+ * Transport model column = gs_objects.model only (never show VIN there).
+ * Phone resolve order: model → embedded mobile in model → embedded in VIN.
+ * Device SIM is NOT used (not the customer WhatsApp number).
+ */
 function resolvePhoneFields(r) {
-  const candidates = [
-    r.phone_raw,
-    r.vin,
-    r.sim_number,
-  ]
-    .map((v) => (v == null ? '' : String(v).trim()))
-    .filter(Boolean);
+  const model = r.phone_raw != null ? String(r.phone_raw).trim() : '';
+  const vin = r.vin != null ? String(r.vin).trim() : '';
 
-  let bestRaw = candidates[0] || '';
-  let phone = null;
-  let phoneStatus = bestRaw ? 'invalid_phone' : 'no_phone';
-  let skipReason = bestRaw ? 'invalid_phone' : 'no_phone';
-
-  for (const raw of candidates) {
+  function tryRaw(raw, source) {
+    if (!raw) return null;
     const direct = normalizePhone(raw);
     if (direct.ok) {
-      return { phoneRaw: raw, phone: direct.phone, phoneStatus: 'ready', skipReason: null };
+      return { phone: direct.phone, phoneStatus: 'ready', skipReason: null, phoneSource: source };
     }
-    // VIN like "1234-03452656642" — pull embedded 03XXXXXXXXX / 3XXXXXXXXX
     const m = String(raw).match(/(?:\+?92|0)?3\d{9}/);
     if (m) {
       const embedded = normalizePhone(m[0]);
       if (embedded.ok) {
         return {
-          phoneRaw: raw,
           phone: embedded.phone,
           phoneStatus: 'ready',
           skipReason: null,
+          phoneSource: `${source}_embedded`,
         };
       }
     }
-    if (!bestRaw) bestRaw = raw;
-    skipReason = direct.error || 'invalid_phone';
+    return {
+      phone: null,
+      phoneStatus: 'invalid_phone',
+      skipReason: direct.error || 'invalid_phone',
+      phoneSource: source,
+    };
   }
 
-  return { phoneRaw: bestRaw, phone, phoneStatus, skipReason };
+  // 1) Transport model
+  if (model) {
+    const fromModel = tryRaw(model, 'model');
+    if (fromModel.phoneStatus === 'ready') {
+      return { phoneRaw: model, ...fromModel };
+    }
+    // model present but invalid — still try VIN before giving up
+    const fromVin = tryRaw(vin, 'vin');
+    if (fromVin && fromVin.phoneStatus === 'ready') {
+      return { phoneRaw: model, ...fromVin };
+    }
+    return {
+      phoneRaw: model,
+      phone: null,
+      phoneStatus: 'invalid_phone',
+      skipReason: fromModel.skipReason || 'invalid_phone',
+      phoneSource: 'model',
+    };
+  }
+
+  // 2) Empty model — try VIN only (common: 1234-03XXXXXXXXX)
+  const fromVin = tryRaw(vin, 'vin');
+  if (fromVin && fromVin.phoneStatus === 'ready') {
+    return { phoneRaw: '', ...fromVin };
+  }
+
+  return {
+    phoneRaw: '',
+    phone: null,
+    phoneStatus: 'no_phone',
+    skipReason: 'no_phone',
+    phoneSource: null,
+  };
 }
 
 function mapRow(r, seconds) {
@@ -79,19 +109,23 @@ function mapRow(r, seconds) {
     plate && !String(baseName).includes(plate) ? `${baseName} (${plate})` : baseName;
 
   const resolved = resolvePhoneFields(r);
-  const { phoneRaw, phone, phoneStatus, skipReason } = resolved;
+  const { phoneRaw, phone, phoneStatus, skipReason, phoneSource } = resolved;
+
+  let dtServer = r.dt_server;
+  if (dtServer && String(dtServer).startsWith('0000-00-00')) dtServer = null;
 
   return {
     imei: String(r.imei),
     name: r.name || String(r.imei),
     plate: r.plate_number || '',
-    phoneRaw,
+    phoneRaw: phoneRaw || '',
     phone,
     phoneStatus,
     skipReason,
+    phoneSource: phoneSource || null,
     vin: r.vin || '',
     device: r.device || '',
-    dtServer: r.dt_server,
+    dtServer,
     offlineHours: Math.round((offlineSec / 3600) * 10) / 10,
     displayName,
   };

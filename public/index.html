@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Sora:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/styles.css?v=10" />
+  <link rel="stylesheet" href="/styles.css?v=12" />
 </head>
 <body>
   <!-- LOGIN (only view until authenticated) -->
@@ -138,20 +138,33 @@
                   <button type="button" id="btn-resume" class="btn btn-primary">Start sending</button>
                   <button type="button" id="btn-pause" class="btn btn-warn">Stop sending</button>
                 </div>
+                <button type="button" id="btn-prepare-live" class="btn btn-secondary">Prepare LIVE queue</button>
+                <p class="hint">Prepare LIVE clears Dry-Run flags on pending rows before real WhatsApp sends.</p>
                 <hr class="soft-hr" />
                 <button type="button" id="btn-sync" class="btn btn-secondary">Sync offline sheet now</button>
                 <button type="button" id="btn-queue" class="btn btn-secondary">Queue eligible</button>
-                <p class="hint">Sheet is not loaded until you sync (or on app restart / cron). Campaign page shows rows.</p>
+                <p class="hint">Sheet is not loaded until you sync (or on app restart / cron). Campaign → Sent this week shows delivered rows.</p>
               </div>
             </section>
           </div>
 
           <section class="block">
             <header class="block-head">
-              <h3>Recent messages</h3>
+              <div>
+                <h3>Messages</h3>
+                <p class="hint">Filter by status to see who was sent / pending / failed.</p>
+              </div>
+              <div class="seg-tabs" id="msg-status-tabs">
+                <button type="button" class="seg active" data-msg-status="">All</button>
+                <button type="button" class="seg" data-msg-status="sent">Sent</button>
+                <button type="button" class="seg" data-msg-status="pending">Pending</button>
+                <button type="button" class="seg" data-msg-status="failed">Failed</button>
+                <button type="button" class="seg" data-msg-status="skipped">Skipped</button>
+              </div>
             </header>
+            <p id="msg-list-meta" class="hint"></p>
             <div class="table-wrap">
-              <table>
+              <table class="data-table">
                 <thead>
                   <tr>
                     <th>ID</th>
@@ -159,7 +172,7 @@
                     <th>Status</th>
                     <th>Objects</th>
                     <th>Note</th>
-                    <th>Created</th>
+                    <th>Sent / Created</th>
                   </tr>
                 </thead>
                 <tbody id="msg-body"></tbody>
@@ -234,7 +247,8 @@
               <button type="button" class="seg active" data-tab="ready">SMS-ready</button>
               <button type="button" class="seg" data-tab="invalid">Skipped phones</button>
               <button type="button" class="seg" data-tab="all">All offline</button>
-              <button type="button" class="seg" data-tab="customers">Customers (SMS)</button>
+              <button type="button" class="seg" data-tab="customers">Customers (all)</button>
+              <button type="button" class="seg" data-tab="sent">Sent this week</button>
             </div>
 
             <div class="manual-send-box">
@@ -339,6 +353,6 @@
     </div>
   </div>
 
-  <script src="/app.js?v=11"></script>
+  <script src="/app.js?v=12"></script>
 </body>
 </html>

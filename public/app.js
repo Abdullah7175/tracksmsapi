@@ -237,7 +237,7 @@
     });
     const objPanel = document.getElementById('objects-panel');
     const custPanel = document.getElementById('customers-panel');
-    if (campaignTab === 'customers') {
+    if (campaignTab === 'customers' || campaignTab === 'sent') {
       hide(objPanel);
       show(custPanel);
     } else {
@@ -276,8 +276,10 @@
 
   async function refreshSheet() {
     const q = (document.getElementById('campaign-search').value || '').trim();
+    const statusParam =
+      campaignTab === 'sent' ? '&status=sent' : '';
     const data = await api(
-      `/api/campaign/sheet?limit=200&offset=0&q=${encodeURIComponent(q)}`
+      `/api/campaign/sheet?limit=200&offset=0&q=${encodeURIComponent(q)}${statusParam}`
     );
     const body = document.getElementById('sheet-body');
     body.innerHTML = '';
@@ -351,7 +353,7 @@
         tr.innerHTML = `
           <td class="mono">${esc(r.imei || '')}</td>
           <td>${esc(r.name || '')}${r.plate && !(r.name || '').includes(r.plate) ? ` <span class="soft">(${esc(r.plate)})</span>` : ''}</td>
-          <td class="mono">${esc(r.phone_raw || '—')}</td>
+          <td class="mono">${esc(r.phone_raw || '(empty)')}</td>
           <td class="mono">${esc(phone || '—')}</td>
           <td>${esc(r.dt_server || '—')}</td>
           <td>${r.offline_hours != null ? r.offline_hours : '—'}</td>
@@ -370,8 +372,17 @@
   }
 
   async function refreshCampaign() {
-    if (campaignTab === 'customers') await refreshSheet();
-    else await refreshObjects();
+    if (campaignTab === 'customers' || campaignTab === 'sent') {
+      show(document.getElementById('customers-panel'));
+      hide(document.getElementById('objects-panel'));
+      await refreshSheet();
+      document.getElementById('campaign-tab-meta').textContent =
+        campaignTab === 'sent'
+          ? 'Customers already marked sent this week (auto or manual).'
+          : 'All customer sheet rows for this week.';
+    } else {
+      await refreshObjects();
+    }
   }
 
   document.getElementById('campaign-tabs').addEventListener('click', (e) => {
@@ -470,26 +481,46 @@
   document.getElementById('goto-sms-ready').onclick = () => openCampaign('ready');
   document.getElementById('goto-offline-all').onclick = () => openCampaign('all');
 
+  let msgStatusFilter = '';
+
   async function refreshMessages() {
-    const data = await api('/api/messages?limit=40');
+    const q = msgStatusFilter ? `&status=${encodeURIComponent(msgStatusFilter)}` : '';
+    const data = await api(`/api/messages?limit=100${q}`);
     const body = document.getElementById('msg-body');
+    const meta = document.getElementById('msg-list-meta');
     body.innerHTML = '';
+    if (meta) {
+      meta.textContent = msgStatusFilter
+        ? `${data.total || 0} messages with status “${msgStatusFilter}”`
+        : `${data.total || 0} messages total (showing latest)`;
+    }
     if (!(data.rows || []).length) {
-      body.innerHTML = '<tr><td colspan="6" class="empty">No messages queued yet.</td></tr>';
+      body.innerHTML = '<tr><td colspan="6" class="empty">No messages for this filter.</td></tr>';
       return;
     }
     for (const r of data.rows || []) {
       const tr = document.createElement('tr');
+      const when = r.status === 'sent' ? r.sent_at || r.created_at : r.created_at;
       tr.innerHTML = `
         <td>${r.id}</td>
-        <td>${r.phone}</td>
-        <td>${r.status}</td>
-        <td>${(r.object_names || '').toString().split('|').slice(0, 2).join(', ')}</td>
-        <td>${r.error_reason || ''}</td>
-        <td>${r.created_at || ''}</td>`;
+        <td class="mono">${esc(r.phone || '')}</td>
+        <td>${sheetStatusBadge(r.status)}${r.dry_run ? ' <span class="badge-soft warn">dry</span>' : ''}</td>
+        <td>${esc((r.object_names || '').toString().split('|').slice(0, 2).join(', '))}</td>
+        <td>${esc(r.error_reason || '—')}</td>
+        <td>${esc(when || '')}</td>`;
       body.appendChild(tr);
     }
   }
+
+  document.getElementById('msg-status-tabs')?.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-msg-status]');
+    if (!btn) return;
+    msgStatusFilter = btn.getAttribute('data-msg-status') || '';
+    document.querySelectorAll('#msg-status-tabs .seg').forEach((b) => {
+      b.classList.toggle('active', b === btn);
+    });
+    refreshMessages().catch(alert);
+  });
 
   async function refreshDashboard() {
     await refreshStatus();
@@ -813,9 +844,22 @@
   };
   document.getElementById('btn-resume').onclick = async () => {
     if (!confirm('Start sending queued messages now (within send window / limits)?')) return;
-    await api('/api/queue/resume', { method: 'POST', body: '{}' });
+    const r = await api('/api/queue/resume', { method: 'POST', body: '{}' });
+    if (r.clearedDryRun) {
+      alert(`Started. Cleared dry-run on ${r.clearedDryRun} pending messages for LIVE send.`);
+    }
     await refreshStatus();
   };
+
+  document.getElementById('btn-prepare-live')?.addEventListener('click', async () => {
+    try {
+      const r = await api('/api/queue/prepare-live', { method: 'POST', body: '{}' });
+      alert(`Prepared LIVE: cleared dry-run on ${r.clearedDryRun || 0} pending rows. Keep worker Stopped until you are ready, then Start sending.`);
+      await refreshDashboard();
+    } catch (e) {
+      alert(e.message);
+    }
+  });
 
   document.getElementById('test-send-form').addEventListener('submit', async (e) => {
     e.preventDefault();
