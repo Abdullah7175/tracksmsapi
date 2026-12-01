@@ -140,6 +140,19 @@ router.get('/', async (req, res, next) => {
       offlineHours: rt.offlineHours,
       dedupDays: rt.dedupDays,
       minResendDays: rt.minResendDays,
+      // Additive SMS channel info (default mode whatsapp — WA behavior unchanged)
+      sendChannelMode: String(settings.get('send_channel_mode') || 'whatsapp'),
+      sms: await (async () => {
+        try {
+          const { getSmsQuotaStatus, getSmsCircuitState } = require('../sms/limits');
+          return {
+            quota: await getSmsQuotaStatus(null),
+            circuit: getSmsCircuitState(),
+          };
+        } catch (_) {
+          return null;
+        }
+      })(),
     });
   } catch (err) {
     next(err);

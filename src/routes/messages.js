@@ -110,6 +110,7 @@ router.post('/', async (req, res, next) => {
 router.get('/', async (req, res, next) => {
   try {
     const status = req.query.status ? String(req.query.status) : null;
+    const channel = req.query.channel ? String(req.query.channel) : null;
     const limit = Math.min(parseInt(req.query.limit || '50', 10), 500);
     const offset = Math.max(parseInt(req.query.offset || '0', 10), 0);
 
@@ -119,13 +120,20 @@ router.get('/', async (req, res, next) => {
       where += ' AND status = ?';
       params.push(status);
     }
+    if (channel === 'whatsapp' || channel === 'sms') {
+      where += ' AND channel = ?';
+      params.push(channel);
+    } else if (channel === 'fallback') {
+      where += ' AND fallback_from IS NOT NULL AND fallback_from <> ""';
+    }
     const [[{ total }]] = await queryApp(
       `SELECT COUNT(*) AS total FROM messages WHERE ${where}`,
       params
     );
     const [rows] = await queryApp(
       `SELECT id, phone, reference, status, attempts, error_reason, dry_run,
-              object_names, campaign_week, sent_at, created_at, updated_at
+              object_names, campaign_week, sent_at, created_at, updated_at,
+              channel, fallback_from, sms_gateway_id, provider_message_id, channel_error
        FROM messages WHERE ${where}
        ORDER BY id DESC LIMIT ? OFFSET ?`,
       [...params, limit, offset]

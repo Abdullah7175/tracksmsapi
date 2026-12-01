@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Sora:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/styles.css?v=14" />
+  <link rel="stylesheet" href="/styles.css?v=15" />
 </head>
 <body>
   <!-- LOGIN (only view until authenticated) -->
@@ -42,6 +42,7 @@
       <nav id="nav-tabs" class="sidebar-nav">
         <button type="button" class="nav-item active" data-page="dashboard">Dashboard</button>
         <button type="button" class="nav-item" data-page="whatsapp">WhatsApp</button>
+        <button type="button" class="nav-item" data-page="sms">SMS Gateway</button>
         <button type="button" class="nav-item" data-page="campaign">Campaign</button>
         <button type="button" class="nav-item" data-page="templates">Templates</button>
         <button type="button" class="nav-item" data-page="settings">Settings</button>
@@ -72,6 +73,11 @@
         <!-- DASHBOARD -->
         <section id="page-dashboard" class="page">
           <div class="metric-row">
+            <div class="metric">
+              <span class="metric-label">Channel mode</span>
+              <strong id="stat-channel-mode">whatsapp</strong>
+              <span id="stat-sms-quota" class="metric-sub">SMS today —</span>
+            </div>
             <div class="metric">
               <span class="metric-label">Sent today</span>
               <strong id="stat-sent">0</strong>
@@ -161,6 +167,12 @@
                 <button type="button" class="seg" data-msg-status="failed">Failed</button>
                 <button type="button" class="seg" data-msg-status="skipped">Skipped</button>
               </div>
+              <div class="seg-tabs" id="msg-channel-tabs">
+                <button type="button" class="seg active" data-msg-channel="">All ch</button>
+                <button type="button" class="seg" data-msg-channel="whatsapp">WhatsApp</button>
+                <button type="button" class="seg" data-msg-channel="sms">SMS</button>
+                <button type="button" class="seg" data-msg-channel="fallback">Fallback</button>
+              </div>
             </header>
             <p id="msg-list-meta" class="hint"></p>
             <div class="table-wrap">
@@ -170,6 +182,7 @@
                     <th>ID</th>
                     <th>Phone</th>
                     <th>Status</th>
+                    <th>Channel</th>
                     <th>Objects</th>
                     <th>Note</th>
                     <th>Sent / Created</th>
@@ -178,6 +191,65 @@
                 <tbody id="msg-body"></tbody>
               </table>
             </div>
+          </section>
+        </section>
+
+        <!-- SMS GATEWAY -->
+        <section id="page-sms" class="page view-hidden">
+          <section class="block">
+            <header class="block-head">
+              <div>
+                <h3>Android SMS gateways</h3>
+                <p class="hint">
+                  Local LAN devices running SMS Gateway for Android (capcom6). Keep phone charged,
+                  battery optimization off, static IP. Default channel mode stays WhatsApp until you switch in Settings.
+                </p>
+              </div>
+              <button type="button" id="btn-sms-refresh" class="btn btn-ghost">Refresh</button>
+            </header>
+            <p id="sms-circuit-msg" class="hint"></p>
+            <div id="sms-gateway-list" class="wa-grid"></div>
+          </section>
+          <section class="block">
+            <header class="block-head">
+              <div>
+                <h3>Add / edit gateway</h3>
+              </div>
+            </header>
+            <form id="sms-gw-form" class="test-form">
+              <input type="hidden" id="sms-gw-id" value="" />
+              <label><span>Name</span><input id="sms-gw-name" required placeholder="Office Android 1" /></label>
+              <label><span>Base URL</span><input id="sms-gw-url" required placeholder="http://192.168.0.150:8080" /></label>
+              <label><span>Username</span><input id="sms-gw-user" /></label>
+              <label><span>Password</span><input id="sms-gw-pass" type="password" /></label>
+              <label><span>SIM slot (optional)</span><input id="sms-gw-sim" type="number" min="1" placeholder="1" /></label>
+              <label><span>Daily limit</span><input id="sms-gw-limit" type="number" value="300" /></label>
+              <label><span>Payload format</span>
+                <select id="sms-gw-format">
+                  <option value="textMessage">textMessage (newer)</option>
+                  <option value="legacy">legacy (message + phoneNumbers)</option>
+                </select>
+              </label>
+              <label class="tpl-active"><input type="checkbox" id="sms-gw-enabled" checked /> Enabled</label>
+              <div class="btns">
+                <button type="submit" class="btn btn-primary">Save gateway</button>
+                <button type="button" id="btn-sms-gw-reset" class="btn btn-ghost">Clear form</button>
+              </div>
+            </form>
+          </section>
+          <section class="block">
+            <header class="block-head">
+              <div>
+                <h3>Send test SMS</h3>
+                <p class="hint">Uses selected gateway id from the form (save first). Honors Dry Run.</p>
+              </div>
+            </header>
+            <form id="sms-test-form" class="test-form">
+              <label><span>Gateway ID</span><input id="sms-test-gw" type="number" required /></label>
+              <label><span>Phone</span><input id="sms-test-phone" required placeholder="03XXXXXXXXX" /></label>
+              <label><span>Text</span><input id="sms-test-text" value="TrackSMS test SMS" /></label>
+              <button type="submit" class="btn btn-secondary">Send test SMS</button>
+            </form>
           </section>
         </section>
 
@@ -316,6 +388,10 @@
             <header class="block-head">
               <div>
                 <h3>Message templates</h3>
+                <div class="seg-tabs" id="tpl-channel-tabs">
+                  <button type="button" class="seg active" data-tpl-channel="whatsapp">WhatsApp</button>
+                  <button type="button" class="seg" data-tpl-channel="sms">SMS</button>
+                </div>
                 <p class="hint">
                   Variables: <code>{{objects}}</code>, <code>{{since}}</code>.
                   Opt-out footer is added automatically.
@@ -386,6 +462,6 @@
     </div>
   </div>
 
-  <script src="/app.js?v=14"></script>
+  <script src="/app.js?v=15"></script>
 </body>
 </html>

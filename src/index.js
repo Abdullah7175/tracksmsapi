@@ -89,6 +89,7 @@ app.use('/api/queue', require('./routes/queue'));
 app.use('/api/optouts', require('./routes/optouts'));
 app.use('/api/campaign', require('./routes/campaign'));
 app.use('/api/templates', require('./routes/templates'));
+app.use('/api/sms', require('./routes/sms'));
 
 app.use(notFound);
 app.use(errorHandler);
@@ -114,6 +115,16 @@ async function bootstrap() {
     const { ensureDailyCountersSchema } = require('./queue/limits');
     await ensureDailyCountersSchema();
   } catch (_) {}
+  try {
+    const { ensureGatewaysTable } = require('./sms/gateway-pool');
+    await ensureGatewaysTable();
+    const { ensureMessageChannelColumns } = require('./senders/channel-router');
+    await ensureMessageChannelColumns();
+    const { ensureSmsTemplateColumn } = require('./sms/templates');
+    await ensureSmsTemplateColumn();
+  } catch (err) {
+    logger.warn({ err: err.message }, 'SMS channel schema ensure skipped');
+  }
   await ensureDefaultTemplates();
 
   // Restore saved WhatsApp sessions (QR only in portal — not terminal)

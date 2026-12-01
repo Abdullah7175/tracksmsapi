@@ -7,6 +7,7 @@
   const pageTitles = {
     dashboard: 'Dashboard',
     whatsapp: 'WhatsApp',
+    sms: 'SMS Gateway',
     campaign: 'Campaign',
     templates: 'Templates',
     settings: 'Settings',
@@ -76,6 +77,8 @@
     if (name === 'whatsapp') {
       refreshWhatsApp().catch(alert);
       waPollTimer = setInterval(() => refreshWhatsApp().catch(() => {}), 3000);
+    } else if (name === 'sms') {
+      refreshSmsGateways().catch(alert);
     } else if (name === 'settings') {
       loadSettings().catch(alert);
     } else if (name === 'templates') {
@@ -136,6 +139,14 @@
       `${s.dayKey} · ${s.timezone} · send window ${s.sendingWindow.startHour}:00–${s.sendingWindow.endHour}:00` +
       (s.sendingWindow.openNow ? ' · open' : ' · closed');
 
+    const modeEl = document.getElementById('stat-channel-mode');
+    if (modeEl) modeEl.textContent = s.sendChannelMode || 'whatsapp';
+    const smsQ = document.getElementById('stat-sms-quota');
+    if (smsQ && s.sms?.quota) {
+      smsQ.textContent = `SMS today ${s.sms.quota.sent}/${s.sms.quota.limit} (rem ${s.sms.quota.remaining})`;
+    } else if (smsQ) {
+      smsQ.textContent = 'SMS today —';
+    }
     document.getElementById('stat-sent').textContent = s.quota.sent;
     document.getElementById('stat-quota').textContent =
       `of ${s.quota.limit} · warmup day ${s.quota.warmupDay}`;
@@ -482,31 +493,38 @@
   document.getElementById('goto-offline-all').onclick = () => openCampaign('all');
 
   let msgStatusFilter = '';
+  let msgChannelFilter = '';
 
   async function refreshMessages() {
-    const q = msgStatusFilter ? `&status=${encodeURIComponent(msgStatusFilter)}` : '';
+    const q =
+      (msgStatusFilter ? `&status=${encodeURIComponent(msgStatusFilter)}` : '') +
+      (msgChannelFilter ? `&channel=${encodeURIComponent(msgChannelFilter)}` : '');
     const data = await api(`/api/messages?limit=100${q}`);
     const body = document.getElementById('msg-body');
     const meta = document.getElementById('msg-list-meta');
     body.innerHTML = '';
     if (meta) {
-      meta.textContent = msgStatusFilter
-        ? `${data.total || 0} messages with status “${msgStatusFilter}”`
-        : `${data.total || 0} messages total (showing latest)`;
+      meta.textContent = `${data.total || 0} messages` +
+        (msgStatusFilter ? ` · status ${msgStatusFilter}` : '') +
+        (msgChannelFilter ? ` · channel ${msgChannelFilter}` : '');
     }
     if (!(data.rows || []).length) {
-      body.innerHTML = '<tr><td colspan="6" class="empty">No messages for this filter.</td></tr>';
+      body.innerHTML = '<tr><td colspan="7" class="empty">No messages for this filter.</td></tr>';
       return;
     }
     for (const r of data.rows || []) {
       const tr = document.createElement('tr');
       const when = r.status === 'sent' ? r.sent_at || r.created_at : r.created_at;
+      const ch =
+        (r.channel || '—') +
+        (r.fallback_from ? ` <span class="badge-soft">via ${esc(r.fallback_from)}</span>` : '');
       tr.innerHTML = `
         <td>${r.id}</td>
         <td class="mono">${esc(r.phone || '')}</td>
         <td>${sheetStatusBadge(r.status)}${r.dry_run ? ' <span class="badge-soft warn">dry</span>' : ''}</td>
+        <td>${ch}</td>
         <td>${esc((r.object_names || '').toString().split('|').slice(0, 2).join(', '))}</td>
-        <td>${esc(r.error_reason || '—')}</td>
+        <td>${esc(r.error_reason || r.channel_error || '—')}</td>
         <td>${esc(when || '')}</td>`;
       body.appendChild(tr);
     }
@@ -517,6 +535,16 @@
     if (!btn) return;
     msgStatusFilter = btn.getAttribute('data-msg-status') || '';
     document.querySelectorAll('#msg-status-tabs .seg').forEach((b) => {
+      b.classList.toggle('active', b === btn);
+    });
+    refreshMessages().catch(alert);
+  });
+
+  document.getElementById('msg-channel-tabs')?.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-msg-channel]');
+    if (!btn) return;
+    msgChannelFilter = btn.getAttribute('data-msg-channel') || '';
+    document.querySelectorAll('#msg-channel-tabs .seg').forEach((b) => {
       b.classList.toggle('active', b === btn);
     });
     refreshMessages().catch(alert);
@@ -613,6 +641,125 @@
   };
   document.getElementById('btn-wa-refresh').onclick = () => refreshWhatsApp().catch(alert);
 
+  async function refreshSmsGateways() {
+    const data = await api('/api/sms/gateways');
+    const box = document.getElementById('sms-gateway-list');
+    const circuit = document.getElementById('sms-circuit-msg');
+    if (circuit) {
+      circuit.textContent = data.circuit?.paused
+        ? `SMS circuit OPEN (${data.circuit.reason || 'paused'}) — reset from API or fix gateways.`
+        : `Global SMS today: ${data.globalQuota?.sent ?? 0}/${data.globalQuota?.limit ?? '—'}`;
+    }
+    const rows = data.gateways || [];
+    if (!rows.length) {
+      box.innerHTML = '<p class="empty">No gateways yet. Add one below (Android SMS Gateway local server).</p>';
+      return;
+    }
+    box.innerHTML = rows
+      .map(
+        (g) => `<article class="wa-card">
+        <strong>${esc(g.name)}</strong>
+        <p class="mono">${esc(g.base_url)}</p>
+        <p class="hint">Sent today ${g.sentToday}/${g.daily_limit} · rem ${g.remainingToday}
+          · health ${g.last_health_ok ? 'ok' : '—'} ${g.last_error ? '· ' + esc(g.last_error) : ''}</p>
+        <div class="btns">
+          <button type="button" class="btn btn-ghost" data-sms-act="test" data-id="${g.id}">Test connection</button>
+          <button type="button" class="btn btn-secondary" data-sms-act="edit" data-id="${g.id}">Edit</button>
+          <button type="button" class="btn btn-danger" data-sms-act="delete" data-id="${g.id}">Remove</button>
+        </div>
+      </article>`
+      )
+      .join('');
+  }
+
+  document.getElementById('sms-gateway-list')?.addEventListener('click', async (e) => {
+    const btn = e.target.closest('[data-sms-act]');
+    if (!btn) return;
+    const id = btn.dataset.id;
+    try {
+      if (btn.dataset.smsAct === 'test') {
+        const r = await api(`/api/sms/gateways/${id}/test`, { method: 'POST', body: '{}' });
+        alert(r.ok ? 'Connection OK' : `Failed: ${r.health?.errorText || 'error'}`);
+        await refreshSmsGateways();
+      } else if (btn.dataset.smsAct === 'edit') {
+        const data = await api('/api/sms/gateways');
+        const g = (data.gateways || []).find((x) => String(x.id) === String(id));
+        if (!g) return;
+        document.getElementById('sms-gw-id').value = g.id;
+        document.getElementById('sms-gw-name').value = g.name || '';
+        document.getElementById('sms-gw-url').value = g.base_url || '';
+        document.getElementById('sms-gw-user').value = g.username || '';
+        document.getElementById('sms-gw-pass').value = '';
+        document.getElementById('sms-gw-sim').value = g.sim_slot || '';
+        document.getElementById('sms-gw-limit').value = g.daily_limit || 300;
+        document.getElementById('sms-gw-format').value = g.payload_format || 'textMessage';
+        document.getElementById('sms-gw-enabled').checked = Boolean(g.enabled);
+        document.getElementById('sms-test-gw').value = g.id;
+      } else if (btn.dataset.smsAct === 'delete') {
+        if (!confirm('Remove this SMS gateway?')) return;
+        await api(`/api/sms/gateways/${id}`, { method: 'DELETE' });
+        await refreshSmsGateways();
+      }
+    } catch (err) {
+      alert(err.message);
+    }
+  });
+
+  document.getElementById('sms-gw-form')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const id = document.getElementById('sms-gw-id').value;
+    const body = {
+      name: document.getElementById('sms-gw-name').value.trim(),
+      base_url: document.getElementById('sms-gw-url').value.trim(),
+      username: document.getElementById('sms-gw-user').value,
+      password: document.getElementById('sms-gw-pass').value,
+      sim_slot: document.getElementById('sms-gw-sim').value
+        ? Number(document.getElementById('sms-gw-sim').value)
+        : null,
+      daily_limit: Number(document.getElementById('sms-gw-limit').value) || 300,
+      payload_format: document.getElementById('sms-gw-format').value,
+      enabled: document.getElementById('sms-gw-enabled').checked,
+    };
+    try {
+      if (id) {
+        await api(`/api/sms/gateways/${id}`, { method: 'PUT', body: JSON.stringify(body) });
+      } else {
+        await api('/api/sms/gateways', { method: 'POST', body: JSON.stringify(body) });
+      }
+      document.getElementById('btn-sms-gw-reset').click();
+      await refreshSmsGateways();
+    } catch (err) {
+      alert(err.message);
+    }
+  });
+
+  document.getElementById('btn-sms-gw-reset')?.addEventListener('click', () => {
+    document.getElementById('sms-gw-id').value = '';
+    document.getElementById('sms-gw-form').reset();
+    document.getElementById('sms-gw-enabled').checked = true;
+  });
+
+  document.getElementById('btn-sms-refresh')?.addEventListener('click', () =>
+    refreshSmsGateways().catch(alert)
+  );
+
+  document.getElementById('sms-test-form')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const id = document.getElementById('sms-test-gw').value;
+    try {
+      const r = await api(`/api/sms/gateways/${id}/test-sms`, {
+        method: 'POST',
+        body: JSON.stringify({
+          phone: document.getElementById('sms-test-phone').value,
+          text: document.getElementById('sms-test-text').value,
+        }),
+      });
+      alert(r.ok ? `OK ${r.dryRun ? '(dry-run)' : ''}` : JSON.stringify(r.result || r));
+    } catch (err) {
+      alert(err.message);
+    }
+  });
+
   async function loadSettings() {
     const data = await api('/api/settings');
     const form = document.getElementById('settings-form');
@@ -695,16 +842,31 @@
   });
 
   let templateLang = 'ur';
+  let templateChannel = 'whatsapp';
+
+  document.getElementById('tpl-channel-tabs')?.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-tpl-channel]');
+    if (!btn) return;
+    templateChannel = btn.dataset.tplChannel || 'whatsapp';
+    document.querySelectorAll('#tpl-channel-tabs .seg').forEach((b) => {
+      b.classList.toggle('active', b === btn);
+    });
+    loadTemplates().catch(alert);
+  });
 
   async function loadTemplates() {
-    const data = await api('/api/templates');
+    const q = templateChannel === 'sms' ? '?channel=sms' : '';
+    const data = await api(`/api/templates${q}`);
     const box = document.getElementById('templates-list');
     const modeHint = document.getElementById('tpl-mode-hint');
     templateLang = data.lang || 'ur';
     document.querySelectorAll('#lang-switch .seg').forEach((b) => {
       b.classList.toggle('active', b.dataset.lang === templateLang);
     });
-    const rows = (data.templates || []).filter((t) => t.lang === templateLang);
+    const rows =
+      templateChannel === 'sms'
+        ? data.templates || []
+        : (data.templates || []).filter((t) => t.lang === templateLang);
     if (modeHint) {
       modeHint.className = 'tpl-mode' + (data.mode === 'rotate' ? ' warn' : '');
       modeHint.textContent = data.hint || '';

@@ -182,6 +182,13 @@ async function processClaimed(msg, phoneMasked, simulate) {
     }
   }
 
+  // ── Additive channel hook (default whatsapp = existing path 100% unchanged) ──
+  const channelMode = String(settings.get('send_channel_mode') || 'whatsapp').toLowerCase();
+  if (channelMode === 'sms' || channelMode === 'hybrid') {
+    const { deliverQueuedMessage } = require('../senders/channel-router');
+    return deliverQueuedMessage(msg, { phoneMasked, simulate });
+  }
+
   const account = !simulate ? await pickSendAccountWithQuota() : null;
   if (!simulate && !account) {
     await queryApp(

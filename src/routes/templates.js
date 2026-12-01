@@ -16,6 +16,27 @@ const router = express.Router();
 
 router.get('/', async (req, res, next) => {
   try {
+    const channel = String(req.query.channel || 'whatsapp').toLowerCase();
+    if (channel === 'sms') {
+      const { ensureDefaultSmsTemplates, countSegments } = require('../sms/templates');
+      await ensureDefaultSmsTemplates();
+      const [rows] = await queryApp(
+        `SELECT id, name, body, lang, active, weight, created_at, channel
+         FROM message_templates WHERE channel = 'sms' ORDER BY id ASC`
+      );
+      const active = rows.filter((t) => t.active);
+      return res.json({
+        channel: 'sms',
+        lang: 'en',
+        templates: rows,
+        activeCount: active.length,
+        mode: active.length <= 1 ? 'single' : 'rotate',
+        hint: 'SMS templates (short). Segment counter shown on preview.',
+        variables: ['objects', 'since', 'company', 'support_phone'],
+        segmentHelper: true,
+      });
+    }
+
     await ensureDefaultTemplates();
     const lang = await getMessageLang();
     const [rows] = await queryApp(
@@ -77,9 +98,13 @@ router.post('/lang', async (req, res, next) => {
 router.post('/rotate-all', async (req, res, next) => {
   try {
     const lang = await getMessageLang();
-    await queryApp('UPDATE message_templates SET active = 0');
+    // Scope to WhatsApp templates only — never disable SMS channel templates
     await queryApp(
-      `UPDATE message_templates SET active = 1, weight = 1 WHERE lang = ? AND name LIKE ?`,
+      `UPDATE message_templates SET active = 0 WHERE COALESCE(channel, 'whatsapp') = 'whatsapp'`
+    );
+    await queryApp(
+      `UPDATE message_templates SET active = 1, weight = 1
+       WHERE lang = ? AND name LIKE ? AND COALESCE(channel, 'whatsapp') = 'whatsapp'`,
       [lang, `${lang}_%`]
     );
     await audit('template_rotate_all', `Enabled all ${lang} templates for rotation`, {});
@@ -162,10 +187,17 @@ router.post('/preview', async (req, res, next) => {
 router.post('/:id/exclusive', async (req, res, next) => {
   try {
     const id = parseInt(req.params.id, 10);
-    const [found] = await queryApp('SELECT id, lang FROM message_templates WHERE id = ?', [id]);
+    const [found] = await queryApp(
+      `SELECT id, lang, COALESCE(channel, 'whatsapp') AS channel FROM message_templates WHERE id = ?`,
+      [id]
+    );
     if (!found.length) return res.status(404).json({ error: 'not_found' });
 
-    await queryApp('UPDATE message_templates SET active = 0');
+    const ch = found[0].channel || 'whatsapp';
+    await queryApp(
+      `UPDATE message_templates SET active = 0 WHERE COALESCE(channel, 'whatsapp') = ?`,
+      [ch]
+    );
     await queryApp('UPDATE message_templates SET active = 1, weight = GREATEST(weight, 1) WHERE id = ?', [
       id,
     ]);
