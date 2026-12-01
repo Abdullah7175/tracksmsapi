@@ -645,7 +645,54 @@
       }
       form.appendChild(label);
     }
+    await loadPresets().catch(() => {});
   }
+
+  async function loadPresets() {
+    const box = document.getElementById('preset-list');
+    if (!box) return;
+    const data = await api('/api/settings/presets');
+    const rows = data.presets || [];
+    box.innerHTML = rows
+      .map((p) => {
+        const w = p.settings || {};
+        return `<article class="preset-card" data-id="${esc(p.id)}">
+          <strong>${esc(p.label)}</strong>
+          <p class="hint">${esc(p.note || '')}</p>
+          <p class="preset-meta mono">
+            day1–4: ${w.warmup_day1}/${w.warmup_day2}/${w.warmup_day3}/${w.warmup_day4}
+            · delay ${w.min_delay_sec}–${w.max_delay_sec}s
+            · hard ${w.daily_limit}/WA
+          </p>
+          <button type="button" class="btn btn-secondary" data-act="apply-preset">Apply</button>
+        </article>`;
+      })
+      .join('');
+  }
+
+  document.getElementById('preset-list')?.addEventListener('click', async (e) => {
+    const btn = e.target.closest('[data-act="apply-preset"]');
+    if (!btn) return;
+    const card = btn.closest('.preset-card');
+    const id = card?.dataset.id;
+    if (!id) return;
+    if (!confirm(`Apply preset “${id}”? This overwrites delay/warmup/daily limit fields.`)) return;
+    const msg = document.getElementById('preset-msg');
+    try {
+      const r = await api(`/api/settings/presets/${encodeURIComponent(id)}`, {
+        method: 'POST',
+        body: '{}',
+      });
+      msg.className = 'hint';
+      msg.textContent = `Applied ${r.label || id}. Review Messaging rules, then Save is not needed (already stored).`;
+      show(msg);
+      await loadSettings();
+    } catch (err) {
+      msg.className = 'form-error';
+      msg.textContent = err.message;
+      show(msg);
+    }
+  });
 
   let templateLang = 'ur';
 

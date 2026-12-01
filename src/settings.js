@@ -223,11 +223,135 @@ function runtime() {
   };
 }
 
+/**
+ * Safe config packs by how many WhatsApp numbers you will connect.
+ * Per-number warmup stays low; with daily_limit_per_whatsapp ON, total ≈ limit × WA count.
+ */
+const WA_PRESETS = {
+  wa1: {
+    label: '1 WhatsApp (safest while restricted / single phone)',
+    note: 'Day1≈12 LIVE new chats. Keep office number quiet after ban.',
+    settings: {
+      dry_run: false,
+      daily_limit: 45,
+      min_delay_sec: 90,
+      max_delay_sec: 180,
+      warmup_enabled: true,
+      warmup_day1: 12,
+      warmup_day2: 18,
+      warmup_day3: 28,
+      warmup_day4: 40,
+      batch_pause_every_min: 8,
+      batch_pause_every_max: 12,
+      batch_pause_min_sec: 300,
+      batch_pause_max_sec: 600,
+      typing_min_sec: 3,
+      typing_max_sec: 8,
+      daily_limit_per_whatsapp: true,
+      worker_start_paused: true,
+      sheet_auto_queue: false,
+    },
+  },
+  wa2: {
+    label: '2 WhatsApp (round-robin A→B→A…)',
+    note: 'Each number gets its own cap. Day1 total ≈ 20 if both online.',
+    settings: {
+      dry_run: false,
+      daily_limit: 50,
+      min_delay_sec: 100,
+      max_delay_sec: 200,
+      warmup_enabled: true,
+      warmup_day1: 10,
+      warmup_day2: 16,
+      warmup_day3: 25,
+      warmup_day4: 35,
+      batch_pause_every_min: 8,
+      batch_pause_every_max: 12,
+      batch_pause_min_sec: 300,
+      batch_pause_max_sec: 600,
+      typing_min_sec: 3,
+      typing_max_sec: 8,
+      daily_limit_per_whatsapp: true,
+      worker_start_paused: true,
+      sheet_auto_queue: false,
+    },
+  },
+  wa3: {
+    label: '3 WhatsApp (A→B→C→A…)',
+    note: 'Day1 total ≈ 24 across 3 numbers. Still cold-outreach risk.',
+    settings: {
+      dry_run: false,
+      daily_limit: 55,
+      min_delay_sec: 110,
+      max_delay_sec: 210,
+      warmup_enabled: true,
+      warmup_day1: 8,
+      warmup_day2: 14,
+      warmup_day3: 22,
+      warmup_day4: 32,
+      batch_pause_every_min: 9,
+      batch_pause_every_max: 14,
+      batch_pause_min_sec: 300,
+      batch_pause_max_sec: 600,
+      typing_min_sec: 3,
+      typing_max_sec: 8,
+      daily_limit_per_whatsapp: true,
+      worker_start_paused: true,
+      sheet_auto_queue: false,
+    },
+  },
+  wa4: {
+    label: '4 WhatsApp (A→B→C→D→A…)',
+    note: 'Day1 total ≈ 32. Prefer dedicated numbers, not personal office line.',
+    settings: {
+      dry_run: false,
+      daily_limit: 60,
+      min_delay_sec: 120,
+      max_delay_sec: 220,
+      warmup_enabled: true,
+      warmup_day1: 8,
+      warmup_day2: 12,
+      warmup_day3: 20,
+      warmup_day4: 30,
+      batch_pause_every_min: 10,
+      batch_pause_every_max: 15,
+      batch_pause_min_sec: 360,
+      batch_pause_max_sec: 720,
+      typing_min_sec: 3,
+      typing_max_sec: 8,
+      daily_limit_per_whatsapp: true,
+      worker_start_paused: true,
+      sheet_auto_queue: false,
+    },
+  },
+};
+
+function listPresets() {
+  return Object.entries(WA_PRESETS).map(([id, p]) => ({
+    id,
+    label: p.label,
+    note: p.note,
+    settings: p.settings,
+  }));
+}
+
+async function applyPreset(id) {
+  const pack = WA_PRESETS[id];
+  if (!pack) {
+    throw Object.assign(new Error(`Unknown preset: ${id}`), { status: 404 });
+  }
+  const applied = await setMany(pack.settings);
+  return { id, label: pack.label, note: pack.note, applied };
+}
+
 module.exports = {
   DEFINITIONS,
+  WA_PRESETS,
   load,
   get,
   getAll,
   setMany,
   runtime,
+  listPresets,
+  applyPreset,
 };

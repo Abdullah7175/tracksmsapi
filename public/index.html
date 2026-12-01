@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Sora:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/styles.css?v=13" />
+  <link rel="stylesheet" href="/styles.css?v=14" />
 </head>
 <body>
   <!-- LOGIN (only view until authenticated) -->
@@ -349,6 +349,20 @@
             <div id="settings-form" class="settings-grid"></div>
           </section>
 
+          <section class="block">
+            <header class="block-head">
+              <div>
+                <h3>WhatsApp count presets</h3>
+                <p class="hint">
+                  Applies safe delay + warmup for 1–4 connected numbers. Sends rotate
+                  A→B→C→D automatically. Does not bypass WhatsApp restrictions — only lowers risk.
+                </p>
+              </div>
+            </header>
+            <p id="preset-msg" class="hint view-hidden"></p>
+            <div id="preset-list" class="preset-list"></div>
+          </section>
+
           <section class="block danger-zone">
             <header class="block-head">
               <div>
@@ -372,6 +386,6 @@
     </div>
   </div>
 
-  <script src="/app.js?v=13"></script>
+  <script src="/app.js?v=14"></script>
 </body>
 </html>

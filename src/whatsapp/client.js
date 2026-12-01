@@ -177,15 +177,42 @@ function listReadyAccounts() {
 
 let rrIndex = 0;
 
+/** Stable order by account id — message 1→WA#1, 2→WA#2, … then wrap. */
+function readyAccountsOrdered() {
+  return listReadyAccounts().sort((a, b) => Number(a.id) - Number(b.id));
+}
+
 function pickSendAccount() {
-  const all = listReadyAccounts();
+  const all = readyAccountsOrdered();
   if (!all.length) return null;
-  const preferred = all.find((s) => s.isDefault);
-  if (all.length === 1) return all[0];
-  const ordered = preferred ? [preferred, ...all.filter((s) => s.id !== preferred.id)] : all;
-  const pick = ordered[rrIndex % ordered.length];
+  const pick = all[rrIndex % all.length];
   rrIndex += 1;
   return pick;
+}
+
+/**
+ * Round-robin across ready WhatsApps, skipping any that already hit today's limit.
+ * With 1 account: that one. With 3: A→B→C→A… until each number's daily cap is full.
+ */
+async function pickSendAccountWithQuota() {
+  const all = readyAccountsOrdered();
+  if (!all.length) return null;
+  const { getEffectiveDailyLimit, getTodayCount, counterKey } = require('../queue/limits');
+  const { dayKey } = require('../utils/time');
+  const today = dayKey();
+  const { limit } = await getEffectiveDailyLimit(today);
+  const n = all.length;
+  for (let i = 0; i < n; i += 1) {
+    const idx = (rrIndex + i) % n;
+    const acc = all[idx];
+    const key = counterKey(today, acc.id);
+    const { sent } = await getTodayCount(key);
+    if (sent < limit) {
+      rrIndex = idx + 1;
+      return acc;
+    }
+  }
+  return null;
 }
 
 function onReady(fn) {
@@ -640,4 +667,5 @@ module.exports = {
   publicSession,
   listReadyAccounts,
   pickSendAccount,
+  pickSendAccountWithQuota,
 };

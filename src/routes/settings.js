@@ -31,6 +31,26 @@ router.put('/', async (req, res, next) => {
   }
 });
 
+router.get('/presets', async (req, res, next) => {
+  try {
+    res.json({ presets: settings.listPresets() });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/presets/:id', async (req, res, next) => {
+  try {
+    const result = await settings.applyPreset(req.params.id);
+    await audit('settings_preset', `Applied preset ${result.id}`, {
+      meta: { id: result.id, keys: result.applied.map((a) => a.key) },
+    });
+    res.json({ ok: true, ...result, settings: settings.getAll() });
+  } catch (err) {
+    next(err);
+  }
+});
+
 /**
  * Flash synced offline snapshot + unfinished queue.
  * Keeps sent SMS logs and all portal config / templates / WA / users.

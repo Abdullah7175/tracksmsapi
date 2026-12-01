@@ -2,7 +2,7 @@
 
 const { queryApp, audit } = require('../db');
 const { reserveSendSlot, releaseSendSlot, getQuotaStatus } = require('./limits');
-const { isReady, pickSendAccount } = require('../whatsapp/client');
+const { isReady, pickSendAccountWithQuota } = require('../whatsapp/client');
 const { isWithinSendingWindow, randomInt, sleep } = require('../utils/time');
 const { toWhatsAppId } = require('../utils/phone');
 const { maskPhone } = require('../utils/mask');
@@ -182,7 +182,18 @@ async function processClaimed(msg, phoneMasked, simulate) {
     }
   }
 
-  const account = !simulate ? pickSendAccount() : null;
+  const account = !simulate ? await pickSendAccountWithQuota() : null;
+  if (!simulate && !account) {
+    await queryApp(
+      `UPDATE messages SET status = 'pending', attempts = GREATEST(0, attempts - 1),
+         error_reason = 'all_wa_daily_limit' WHERE id = ?`,
+      [msg.id]
+    );
+    logger.warn('all WhatsApp accounts at daily limit — worker idle');
+    await audit('daily_limit', 'All connected WhatsApp numbers hit daily limit', { level: 'warn' });
+    await sleep(60_000);
+    return;
+  }
   const quota = await reserveSendSlot(account ? account.id : null);
   if (!quota.ok) {
     await queryApp(
